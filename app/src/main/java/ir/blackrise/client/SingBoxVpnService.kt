@@ -63,14 +63,17 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
             Thread { shutdown() }.start()
             return START_NOT_STICKY
         }
+
+        // Must be called promptly after startForegroundService(), on every path.
+        startForegroundCompat()
+
         val cfg = intent?.getStringExtra(EXTRA_CONFIG)
         if (cfg == null) {
-            stopSelf()
+            Thread { shutdown() }.start()
             return START_NOT_STICKY
         }
         if (box != null) return START_NOT_STICKY
 
-        startForegroundCompat()
         state.value = CoreState.CONNECTING
         lastError = null
         val service = this@SingBoxVpnService
@@ -113,21 +116,21 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         super.onDestroy()
     }
 
+    /**
+     * Confirmed against the pinned sing-box v1.8.13 source
+     * (experimental/libbox/setup.go): Setup(basePath, workingPath, tempPath, isTVOS).
+     * Called directly -- no reflection -- because a wrong guess here makes the Go
+     * core panic through JNI, which crashes the whole process with no catchable
+     * Kotlin exception and nothing in Logcat but a native fault.
+     */
     private fun ensureSetup() {
         if (setupDone) return
         val base = filesDir.absolutePath
-        val work = (getExternalFilesDir(null) ?: filesDir).absolutePath
+        val work = filesDir.absolutePath
         val temp = cacheDir.absolutePath
-        val m = Libbox::class.java.methods.first { it.name == "setup" }
-        val p = m.parameterTypes
-        val uid = android.os.Process.myUid().toLong()
-        val args: Array<Any> = when {
-            p.size == 4 && p[2] == String::class.java -> arrayOf(base, work, temp, false)
-            p.size == 4 -> arrayOf(base, temp, uid, uid)
-            p.size == 2 -> arrayOf(base, temp)
-            else -> throw IllegalStateException("Unsupported Libbox.setup signature: ${p.joinToString()}")
-        }
-        m.invoke(null, *args)
+        listOf(base, work, temp).forEach { java.io.File(it).mkdirs() }
+        Libbox.setup(base, work, temp, false)
+        runCatching { Libbox.redirectStderr(java.io.File(filesDir, "stderr.log").absolutePath) }
         setupDone = true
     }
 
@@ -148,10 +151,16 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
-        } else {
-            startForeground(NOTIF_ID, n)
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "startForeground failed", e)
+            lastError = e.message ?: e.toString()
+            Thread { shutdown() }.start()
         }
     }
 
