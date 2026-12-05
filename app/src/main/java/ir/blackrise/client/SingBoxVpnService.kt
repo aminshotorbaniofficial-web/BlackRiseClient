@@ -125,6 +125,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
      */
     private fun ensureSetup() {
         if (setupDone) return
+        runCatching { android.system.Os.setenv("GODEBUG", "asyncpreemptoff=1", false) }
         val base = filesDir.absolutePath
         val work = filesDir.absolutePath
         val temp = cacheDir.absolutePath
