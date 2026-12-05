@@ -251,33 +251,47 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     override fun usePlatformDefaultInterfaceMonitor(): Boolean = true
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                notifyDefault(cm, network, listener)
-            }
+        // This override is invoked synchronously from Go through a cgo/JNI
+        // callback, which runs on a tiny, non-growable stack. Doing real work
+        // here (ConnectivityManager calls, object allocation, a Handler/
+        // Looper lookup) is exactly what triggers the Go runtime crash
+        // "fatal error: runtime: stack split at bad time" on some devices.
+        // Hand off immediately to a fresh, normal JVM thread -- with its own
+        // full-size stack, fully independent of the cgo callback's stack --
+        // and return from the callback right away.
+        Thread({
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val cb = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        notifyDefault(cm, network, listener)
+                    }
 
-            override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
-                notifyDefault(cm, network, listener)
-            }
+                    override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
+                        notifyDefault(cm, network, listener)
+                    }
 
-            override fun onLost(network: Network) {
-                listener.updateDefaultInterface("", -1)
-            }
-        }
-        monitorCallback = cb
+                    override fun onLost(network: Network) {
+                        listener.updateDefaultInterface("", -1)
+                    }
+                }
+                monitorCallback = cb
 
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        if (Build.VERSION.SDK_INT >= 31) {
-            cm.registerBestMatchingNetworkCallback(request, cb, Handler(Looper.getMainLooper()))
-        } else {
-            cm.requestNetwork(request, cb)
-        }
-        cm.activeNetwork?.let { notifyDefault(cm, it, listener) }
+                val request = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    cm.registerBestMatchingNetworkCallback(request, cb, Handler(Looper.getMainLooper()))
+                } else {
+                    cm.requestNetwork(request, cb)
+                }
+                cm.activeNetwork?.let { notifyDefault(cm, it, listener) }
+            } catch (e: Throwable) {
+                Log.e(TAG, "startDefaultInterfaceMonitor (off-thread) failed", e)
+            }
+        }, "BlackRise-IfMonitor").start()
     }
 
     private fun notifyDefault(cm: ConnectivityManager, network: Network, l: InterfaceUpdateListener) {
