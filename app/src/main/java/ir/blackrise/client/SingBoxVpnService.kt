@@ -331,6 +331,13 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
 
     override fun clearDNSCache() {}
 
+    // New in sing-box v1.10+: the core can ask the platform to show a system
+    // notification (e.g. a TLS certificate warning). We don't have a UI for
+    // this yet, so just log it rather than silently dropping it.
+    override fun sendNotification(notification: io.nekohasekai.libbox.Notification) {
+        Log.i(TAG, "core notification: ${notification.title} - ${notification.body}")
+    }
+
     // ----------------------------------------------------------------- helpers
 
     private class StrIter(private val items: List<String>) : StringIterator {
