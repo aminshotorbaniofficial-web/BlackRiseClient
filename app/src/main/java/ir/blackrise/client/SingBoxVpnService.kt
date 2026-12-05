@@ -126,6 +126,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     private fun ensureSetup() {
         if (setupDone) return
         runCatching { android.system.Os.setenv("GODEBUG", "asyncpreemptoff=1", false) }
+        Log.e(TAG, "About to start core, GODEBUG = " + System.getenv("GODEBUG"))
         val base = filesDir.absolutePath
         val work = filesDir.absolutePath
         val temp = cacheDir.absolutePath
@@ -321,6 +322,11 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
 
     override fun underNetworkExtension(): Boolean = false
 
+    // New in sing-box v1.10+: whether to include networks the system would
+    // normally exclude (e.g. restricted/VPN-excluded ones) when choosing the
+    // default interface. Keep the previous (pre-v1.10) behavior: false.
+    override fun includeAllNetworks(): Boolean = false
+
     override fun readWIFIState(): WIFIState? = null
 
     override fun clearDNSCache() {}
@@ -329,6 +335,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
 
     private class StrIter(private val items: List<String>) : StringIterator {
         private var i = 0
+        override fun len(): Int = items.size
         override fun hasNext(): Boolean = i < items.size
         override fun next(): String = items[i++]
     }
