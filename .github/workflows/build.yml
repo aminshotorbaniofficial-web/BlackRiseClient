@@ -12,7 +12,6 @@ env:
   # sing-box releases dispatch that callback onto a fresh goroutine to avoid
   # the crash, so pin to a version that includes it.
   SING_BOX_VERSION: v1.10.2
-  GOMOBILE_VERSION: v0.1.1
 
 jobs:
   build:
@@ -42,8 +41,13 @@ jobs:
         run: |
           git clone --depth 1 --branch "$SING_BOX_VERSION" https://github.com/SagerNet/sing-box.git /tmp/sing-box
           cd /tmp/sing-box
-          go install -v github.com/sagernet/gomobile/cmd/gomobile@$GOMOBILE_VERSION
-          go install -v github.com/sagernet/gomobile/cmd/gobind@$GOMOBILE_VERSION
+          # Build gomobile/gobind using sing-box's own go.mod (including any
+          # replace directives), instead of a standalone "go install pkg@version".
+          # That guarantees the tool's CLI flags always match what this
+          # sing-box version's build script expects (fixes "flag provided but
+          # not defined: -buildvcs" when the pinned sing-box version moves).
+          go build -o "$(go env GOPATH)/bin/gomobile" github.com/sagernet/gomobile/cmd/gomobile
+          go build -o "$(go env GOPATH)/bin/gobind" github.com/sagernet/gomobile/cmd/gobind
           export PATH="$PATH:$(go env GOPATH)/bin"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/26.2.11394342"
           go run ./cmd/internal/build_libbox -target android
