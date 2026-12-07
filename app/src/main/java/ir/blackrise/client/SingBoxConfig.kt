@@ -130,7 +130,7 @@ object SingBoxConfig {
               "log": { "level": "warn", "timestamp": true },
               "dns": {
                 "servers": [
-                  { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
+                  { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "direct" },
                   { "tag": "local", "address": "local", "detour": "direct" }
                 ],
                 "rules": [ { "outbound": "direct", "server": "local" } ],
