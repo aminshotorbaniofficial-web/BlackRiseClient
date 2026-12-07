@@ -29,7 +29,14 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.21'
+          # The crash is inside the Go runtime's own cgo/stack-growth
+          # machinery during a nested Java->Go->Java callback on arm64
+          # ("fatal error: runtime: stack split at bad time"), not in
+          # sing-box's code. That class of cgo callback bug has had several
+          # runtime fixes across Go releases, so build libbox.aar with a
+          # newer Go toolchain rather than the one sing-box's go.mod merely
+          # requires as a minimum.
+          go-version: '1.23'
           cache: false
 
       - name: Install Android NDK
