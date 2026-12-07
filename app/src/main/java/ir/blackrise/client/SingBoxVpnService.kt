@@ -248,17 +248,13 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         throw Exception("package not found: $packageName")
     }
 
-    // Returning true here makes the Go core call back into this Kotlin class
-    // (startDefaultInterfaceMonitor) from a goroutine that is itself already
-    // running inside a Java->Go call (b.start()). That nested Java->Go->Java
-    // transition, on this device's arm64 Go runtime, crashes with
-    // "fatal error: runtime: stack split at bad time" -- before any of our
-    // Kotlin code even runs, so nothing on our side could catch or avoid it.
-    // Returning false tells sing-box to detect the default interface itself
-    // (no callback into Java at all), sidestepping that crash entirely.
-    // Outbound traffic is still protected via autoDetectInterfaceControl()
-    // below, which is a separate, much simpler callback that isn't affected.
-    override fun usePlatformDefaultInterfaceMonitor(): Boolean = false
+    // Must be true on Android: the non-platform fallback tries to use a
+    // netlink socket, which Android blocks for ordinary (non-root) apps
+    // ("netlink socket in Android is banned by Google"), so there is no
+    // working alternative. The crash this used to trigger was in the Go
+    // runtime's own cgo/stack handling for this nested callback, fixed by
+    // building libbox.aar with a newer Go toolchain (see build.yml).
+    override fun usePlatformDefaultInterfaceMonitor(): Boolean = true
 
     override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener) {
         // This override is invoked synchronously from Go through a cgo/JNI
@@ -323,12 +319,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         }
     }
 
-    // Same risk as usePlatformDefaultInterfaceMonitor above: this is another
-    // callback the Go core can make back into Java during the same startup
-    // sequence. Disabled preemptively so sing-box lists interfaces itself
-    // (plain Go net.Interfaces(), no Java round-trip) instead of risking the
-    // same nested-call crash here too.
-    override fun usePlatformInterfaceGetter(): Boolean = false
+    override fun usePlatformInterfaceGetter(): Boolean = true
 
     override fun getInterfaces(): NetworkInterfaceIterator {
         val result = ArrayList<LbInterface>()
