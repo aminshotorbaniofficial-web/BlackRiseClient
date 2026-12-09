@@ -63,7 +63,7 @@ object SingBoxConfig {
         val security = q("security") ?: "none"
         if (security == "tls" || security == "reality") {
             val tls = JSONObject().put("enabled", true)
-            (q("sni") ?: q("host"))?.let { tls.put("server_name", it) }
+            tls.put("server_name", q("sni") ?: q("host") ?: hostOf(u))
             if (q("allowInsecure") == "1" || q("insecure") == "1") tls.put("insecure", true)
             q("alpn")?.let { tls.put("alpn", JSONArray(it.split(","))) }
             val fp = q("fp") ?: if (security == "reality") "chrome" else null
