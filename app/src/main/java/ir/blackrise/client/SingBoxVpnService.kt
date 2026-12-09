@@ -236,7 +236,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         sourcePort: Int,
         destinationAddress: String,
         destinationPort: Int
-    ): Int = throw Exception("per-app routing rules are not supported")
+    ): Int = -1
 
     override fun packageNameByUid(uid: Int): String =
         packageManager.getPackagesForUid(uid)?.firstOrNull()
