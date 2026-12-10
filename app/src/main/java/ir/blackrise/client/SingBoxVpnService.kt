@@ -31,8 +31,8 @@ import io.nekohasekai.libbox.NetworkInterface as LbInterface
 enum class CoreState { IDLE, CONNECTING, CONNECTED }
 
 /**
- * VpnService hosting the sing-box core (libbox, pinned to sing-box v1.8.13).
- * Handles VLESS (+Reality) and Hysteria2 via a TUN inbound.
+ * VpnService hosting the sing-box core (libbox, see SING_BOX_VERSION in build.yml) which owns the TUN.
+ * Outbound is either sing-box itself (VLESS/Reality, Hysteria2) or a local Xray process via SOCKS.
  */
 class SingBoxVpnService : VpnService(), PlatformInterface {
 
@@ -40,6 +40,8 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         const val ACTION_START = "ir.blackrise.client.START"
         const val ACTION_STOP = "ir.blackrise.client.STOP"
         const val EXTRA_CONFIG = "config"
+        const val EXTRA_XRAY_JSON = "xray_json"
+        const val EXTRA_XRAY_PORT = "xray_port"
         private const val CHANNEL_ID = "vpn"
         private const val NOTIF_ID = 1
         private const val TAG = "BlackRiseCore"
@@ -55,6 +57,12 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
 
     private var box: BoxService? = null
     private var monitorCallback: ConnectivityManager.NetworkCallback? = null
+
+    // True while Xray runs as a child process of this app: its sockets can't call protect(),
+    // so the whole app is excluded from the VPN instead (sing-box reads the TUN fd directly
+    // and talks to Xray over loopback, which never goes through the VPN anyway).
+    @Volatile
+    private var excludeSelf = false
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -74,18 +82,27 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
         }
         if (box != null) return START_NOT_STICKY
 
+        val xrayJson = intent?.getStringExtra(EXTRA_XRAY_JSON)
+        val xrayPort = intent?.getIntExtra(EXTRA_XRAY_PORT, 0) ?: 0
+        excludeSelf = xrayJson != null
+
         state.value = CoreState.CONNECTING
         lastError = null
         val service = this@SingBoxVpnService
         Thread {
             try {
+                CoreLog.init(applicationContext)
+                CoreLog.add("svc", "starting, core=" + (if (xrayJson != null) "xray+sing-box(tun)" else "sing-box"))
                 ensureSetup()
+                if (xrayJson != null) XrayRunner.start(applicationContext, xrayJson, xrayPort)
                 val b = Libbox.newService(cfg, service)
                 b.start()
                 box = b
                 state.value = CoreState.CONNECTED
+                CoreLog.add("svc", "connected")
             } catch (e: Throwable) {
                 Log.e(TAG, "start failed", e)
+                CoreLog.add("svc", "start failed: ${e.message ?: e}")
                 lastError = e.message ?: e.toString()
                 shutdown()
             }
@@ -97,6 +114,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     private fun shutdown() {
         runCatching { box?.close() }
         box = null
+        XrayRunner.stop()
         stopMonitor()
         state.value = CoreState.IDLE
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
@@ -111,6 +129,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     override fun onDestroy() {
         runCatching { box?.close() }
         box = null
+        XrayRunner.stop()
         stopMonitor()
         state.value = CoreState.IDLE
         super.onDestroy()
@@ -213,10 +232,12 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
                 b.addRoute("::", 0)
             }
 
+            var hasInclude = false
             val inc = options.getIncludePackage()
-            while (inc.hasNext()) b.addAllowedApplication(inc.next())
+            while (inc.hasNext()) { hasInclude = true; b.addAllowedApplication(inc.next()) }
             val exc = options.getExcludePackage()
             while (exc.hasNext()) b.addDisallowedApplication(exc.next())
+            if (excludeSelf && !hasInclude) runCatching { b.addDisallowedApplication(packageName) }
         }
 
         val pfd = b.establish()
@@ -225,7 +246,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     }
 
     override fun writeLog(message: String) {
-        Log.i(TAG, message)
+        CoreLog.add("sing-box", message)
     }
 
     override fun useProcFS(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
@@ -286,7 +307,10 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
                 val request = NetworkRequest.Builder()
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
-                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    // NOT_VPN is part of NetworkRequest.Builder's defaults and must stay: removing
+                    // it lets our own tun network be reported as the "default interface", which
+                    // makes the core bind outbound traffic to the tunnel itself (routing loop).
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                     .build()
                 if (Build.VERSION.SDK_INT >= 31) {
                     cm.registerBestMatchingNetworkCallback(request, cb, Handler(Looper.getMainLooper()))
@@ -301,7 +325,9 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     }
 
     private fun notifyDefault(cm: ConnectivityManager, network: Network, l: InterfaceUpdateListener) {
+        if (cm.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
         val name = cm.getLinkProperties(network)?.interfaceName ?: return
+        CoreLog.add("net", "default interface -> $name")
         val index = runCatching { JNetworkInterface.getByName(name).index }.getOrNull() ?: return
         l.updateDefaultInterface(name, index)
     }

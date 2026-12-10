@@ -30,4 +30,13 @@ class ConfigStore(context: Context) {
     var language: String
         get() = prefs.getString("lang", "FA") ?: "FA"
         set(v) { prefs.edit().putString("lang", v).apply() }
+
+    /** "singbox" (default) or "xray": which core dials VLESS/VMess/Trojan links. */
+    var core: String
+        get() = prefs.getString("core", "singbox") ?: "singbox"
+        set(v) { prefs.edit().putString("core", v).apply() }
+
+    var theme: Int
+        get() = prefs.getInt("theme", 0)
+        set(v) { prefs.edit().putInt("theme", v).apply() }
 }

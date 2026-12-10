@@ -18,8 +18,10 @@ import android.util.Log
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        CoreLog.init(this)
         try {
             Os.setenv("GODEBUG", "asyncpreemptoff=1", true)
+            Log.e("BlackRiseApp", "GODEBUG set, read-back = " + System.getenv("GODEBUG"))
         } catch (e: Exception) {
             Log.e("BlackRiseApp", "Failed to set GODEBUG", e)
         }

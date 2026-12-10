@@ -4,9 +4,10 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Converts vless:// and hy2:// share links into a full sing-box (v1.8) TUN config. */
+/** Converts vless:// and hy2:// share links into a full sing-box (v1.10) TUN config. */
 object SingBoxConfig {
 
+    /** Links the sing-box core itself can dial. */
     fun isLink(text: String): Boolean {
         val s = text.trim().lowercase()
         return s.startsWith("vless://") || s.startsWith("hy2://") ||
@@ -28,6 +29,15 @@ object SingBoxConfig {
         if (s.startsWith("{")) null else Uri.parse(s).fragment?.takeIf { it.isNotBlank() }
             ?: Uri.parse(s).host
     }.getOrNull()
+
+    /**
+     * TUN config whose only outbound is a local SOCKS5 proxy (the Xray child process).
+     * sing-box keeps owning the TUN / DNS hijack; Xray does the actual protocol work.
+     */
+    fun viaSocks(port: Int): String = wrap(
+        JSONObject().put("type", "socks").put("tag", "proxy")
+            .put("server", "127.0.0.1").put("server_port", port).put("version", "5")
+    )
 
     /** Throws IllegalArgumentException with a readable message on bad input. */
     fun fromLink(raw: String): String {
@@ -124,17 +134,23 @@ object SingBoxConfig {
     }
 
     private fun wrap(outbound: JSONObject): String {
+        // DNS: queries are answered by a DoH server reached THROUGH the proxy. The previous
+        // version sent them out "direct" (outside the tunnel), which is blocked / poisoned on
+        // many networks and makes every domain fail to resolve although the tunnel is up.
+        // Server names of outbounds (the proxy host itself) are resolved with the system
+        // resolver ("local"), which is the only path that works before the tunnel is up.
         val cfg = JSONObject(
             """
             {
-              "log": { "level": "warn", "timestamp": true },
+              "log": { "level": "info", "timestamp": true },
               "dns": {
                 "servers": [
-                  { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "direct" },
-                  { "tag": "local", "address": "local", "detour": "direct" }
+                  { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
+                  { "tag": "local", "address": "local" }
                 ],
-                "rules": [ { "outbound": "direct", "server": "local" } ],
-                "final": "remote"
+                "rules": [ { "outbound": "any", "server": "local" } ],
+                "final": "remote",
+                "strategy": "ipv4_only"
               },
               "inbounds": [
                 {
@@ -164,9 +180,8 @@ object SingBoxConfig {
             }
             """.trimIndent()
         )
-        cfg.getJSONArray("outbounds").put(0, outbound)
-        // put(0, ...) replaces index 0; re-add direct after it
-        cfg.getJSONArray("outbounds").put(JSONObject().put("type", "direct").put("tag", "direct"))
+        // Keep "direct"/"block"/"dns-out" and add the proxy outbound.
+        cfg.getJSONArray("outbounds").put(outbound)
         return cfg.toString()
     }
 }
