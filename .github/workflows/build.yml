@@ -12,6 +12,9 @@ env:
   # sing-box releases dispatch that callback onto a fresh goroutine to avoid
   # the crash, so pin to a version that includes it.
   SING_BOX_VERSION: v1.10.2
+  # Xray-core runs as a child process (lib/<abi>/libxray.so); built from source, pure Go.
+  XRAY_VERSION: v26.11.9
+  GOTOOLCHAIN: auto
 
 jobs:
   build:
@@ -61,6 +64,20 @@ jobs:
           ls -la libbox*.aar
           mkdir -p "$GITHUB_WORKSPACE/app/libs"
           cp libbox.aar "$GITHUB_WORKSPACE/app/libs/libbox.aar"
+
+      - name: Build Xray-core (libxray.so, arm64 + armv7)
+        run: |
+          git clone --depth 1 --branch "$XRAY_VERSION" https://github.com/XTLS/Xray-core.git /tmp/xray
+          cd /tmp/xray
+          # go.mod may require a newer Go than the one above; GOTOOLCHAIN=auto fetches it.
+          go version
+          LIBS="$GITHUB_WORKSPACE/app/src/main/jniLibs"
+          mkdir -p "$LIBS/arm64-v8a" "$LIBS/armeabi-v7a"
+          # GOOS=linux static binary: runs fine on Android; DNS is pre-resolved by the app,
+          # TLS roots are read by Go from /system/etc/security/cacerts.
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w -buildid=" -o "$LIBS/arm64-v8a/libxray.so" ./main
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags "-s -w -buildid=" -o "$LIBS/armeabi-v7a/libxray.so" ./main
+          ls -la "$LIBS"/*/libxray.so
 
       - name: Upload libbox.aar (for local Android Studio builds)
         uses: actions/upload-artifact@v4
