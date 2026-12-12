@@ -19,6 +19,13 @@ class TProxyService private constructor() {
         @Suppress("FunctionName")
         private external fun TProxyIsRunning(): Boolean
 
+        // Must exist even though unused: hev's JNI_OnLoad registers all FOUR natives in one
+        // RegisterNatives call, and a missing method makes the whole library load fail with a
+        // pending NoSuchMethodError (-> native abort on the next JNI call).
+        @JvmStatic
+        @Suppress("FunctionName")
+        private external fun TProxyGetStats(): LongArray?
+
         private var loaded = false
 
         @Synchronized
