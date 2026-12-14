@@ -1,0 +1,153 @@
+package ir.blackrise.client
+
+import android.content.Context
+import android.content.Intent
+import android.net.TrafficStats
+import android.os.Process
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Picks the right core (sing-box or WireGuard) for a profile and drives it. */
+object VpnController {
+    private var baseRx = 0L
+    private var baseTx = 0L
+
+    /** Anything handled by the sing-box service (directly, or through Xray). */
+    private fun isSingBox(text: String) = SingBoxConfig.isLink(text) || XrayConfig.isSupported(text)
+
+    fun protocolName(text: String): String =
+        if (!SingBoxConfig.isLink(text) && XrayConfig.isSupported(text)) XrayConfig.protocolOf(text) ?: "Xray"
+        else SingBoxConfig.protocolOf(text)
+
+    fun defaultName(text: String): String =
+        (if (XrayConfig.isSupported(text)) XrayConfig.nameOf(text)
+        else if (isSingBox(text)) SingBoxConfig.nameOf(text) else null) ?: protocolName(text)
+
+    /** null = valid. A link is valid if at least one core can dial it. */
+    fun validate(text: String): String? =
+        if (isSingBox(text)) {
+            val sb = if (SingBoxConfig.isLink(text))
+                runCatching { SingBoxConfig.fromLink(text) }.exceptionOrNull() else Exception("n/a")
+            val xr = if (XrayConfig.isSupported(text))
+                runCatching { XrayConfig.fromLink(text, 1080, null) }.exceptionOrNull() else Exception("n/a")
+            if (sb == null || xr == null) null
+            else (xr.takeIf { XrayConfig.isSupported(text) } ?: sb).let { it.message ?: it.toString() }
+        } else {
+            VpnManager.validate(text)
+        }
+
+    enum class Engine { XRAY, SINGBOX }
+
+    /**
+     * Which engine runs this link, and why. Setting "core": auto | xray | singbox.
+     * Auto = Xray for everything Xray can dial (it supports every transport 3x-ui produces and uses the
+     * lighter tun2socks path); sing-box only for Hysteria2 and raw sing-box JSON.
+     */
+    fun chooseEngine(ctx: Context, text: String): Pair<Engine, String> {
+        val xrayOk = XrayConfig.isSupported(text)
+        val sbOk = SingBoxConfig.isLink(text)
+        val pref = ConfigStore(ctx).core
+        return when {
+            !xrayOk -> Engine.SINGBOX to "only sing-box can dial this protocol"
+            !sbOk -> Engine.XRAY to "only Xray can dial this protocol"
+            pref == "singbox" -> Engine.SINGBOX to "chosen in Settings"
+            pref == "xray" -> Engine.XRAY to "chosen in Settings"
+            else -> {
+                val sbCan = runCatching { SingBoxConfig.fromLink(text) }.isSuccess
+                if (!sbCan) Engine.XRAY to "auto: transport not supported by sing-box (xhttp/kcp/...)"
+                else Engine.XRAY to "auto: lightest path for VLESS/VMess/Trojan"
+            }
+        }
+    }
+
+    fun isUp(): Boolean =
+        VpnManager.isUp() || SingBoxVpnService.state.value == CoreState.CONNECTED
+
+    suspend fun connect(ctx: Context, text: String): Result<Unit> =
+        if (isSingBox(text)) connectSingBox(ctx, text) else VpnManager.connect(text)
+
+    suspend fun disconnect(ctx: Context) {
+        if (SingBoxVpnService.state.value != CoreState.IDLE) {
+            listOf(
+                Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
+                Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
+            ).forEach { runCatching { ctx.startService(it) } }
+            withTimeoutOrNull(8_000) {
+                SingBoxVpnService.state.first { it == CoreState.IDLE }
+            }
+        }
+        if (VpnManager.isUp()) VpnManager.disconnect()
+    }
+
+    suspend fun stats(): Pair<Long, Long>? =
+        if (SingBoxVpnService.state.value == CoreState.CONNECTED) {
+            withContext(Dispatchers.IO) {
+                val uid = Process.myUid()
+                val rx = TrafficStats.getUidRxBytes(uid)
+                val tx = TrafficStats.getUidTxBytes(uid)
+                if (rx < 0 || tx < 0) null
+                else Pair((rx - baseRx).coerceAtLeast(0), (tx - baseTx).coerceAtLeast(0))
+            }
+        } else {
+            VpnManager.stats()
+        }
+
+    private suspend fun connectSingBox(ctx: Context, text: String): Result<Unit> = runCatching {
+        CoreLog.init(ctx)
+        val (engine, why) = chooseEngine(ctx, text)
+        CoreLog.add("ctl", "engine=$engine ($why)")
+
+        // Heavy / blocking prep off the main thread (DNS lookup must happen BEFORE the VPN is up).
+        val prep = withContext(Dispatchers.IO) {
+            val host = if (XrayConfig.isSupported(text)) runCatching { XrayConfig.hostOf(text) }.getOrNull()
+            else SingBoxConfig.hostOfLink(text)
+            val ip = host?.let { ServerResolver.resolve(ctx, it) }
+            if (ip != null && XrayConfig.isSupported(text)) {
+                val port = XrayConfig.portOf(text)
+                CoreLog.add("test", "server $ip:$port direct TCP: " + ConnTest.tcp(ip, port))
+            }
+            if (engine == Engine.XRAY) {
+                if (!XrayRunner.isAvailable(ctx)) throw Exception("Xray core is not included in this build")
+                if (!TProxyService.load()) throw Exception("tun2socks library is not included in this build")
+                val port = XrayRunner.freePort()
+                val sip = ip ?: throw Exception("Could not resolve server address ${host} (DNS blocked?). Check internet or use the server IP.")
+                Triple(XrayConfig.fromLink(text, port, sip), port, null as String?)
+            } else {
+                Triple(null as String?, 0, SingBoxConfig.fromLink(text, ip))
+            }
+        }
+        val (xrayJson, xrayPort, sbCfg) = prep
+
+        withContext(Dispatchers.Main) {
+            val uid = Process.myUid()
+            baseRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0)
+            baseTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0)
+
+            SingBoxVpnService.lastError = null
+            SingBoxVpnService.state.value = CoreState.CONNECTING
+            val intent = if (engine == Engine.XRAY) {
+                Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_START)
+                    .putExtra(XrayVpnService.EXTRA_XRAY_JSON, xrayJson)
+                    .putExtra(XrayVpnService.EXTRA_XRAY_PORT, xrayPort)
+            } else {
+                Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_START)
+                    .putExtra(SingBoxVpnService.EXTRA_CONFIG, sbCfg)
+            }
+            ContextCompat.startForegroundService(ctx, intent)
+
+            val result = withTimeoutOrNull(30_000) {
+                SingBoxVpnService.state.first { it != CoreState.CONNECTING }
+            }
+            if (result != CoreState.CONNECTED) {
+                listOf(
+                    Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
+                    Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
+                ).forEach { runCatching { ctx.startService(it) } }
+                throw Exception(SingBoxVpnService.lastError ?: "connection timed out")
+            }
+        }
+    }
+}
