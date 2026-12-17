@@ -154,16 +154,34 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
         return true
     }
 
-    fun pasteFromClipboard() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
-        if (txt.isNullOrBlank()) { toast(t("paste_fail")); return }
+    fun importText(txt: String?) {
+        val tx0 = txt?.trim()
+        if (tx0.isNullOrBlank()) { toast(t("paste_fail")); return }
         val candidates =
-            if (txt.startsWith("[") || txt.startsWith("{")) listOf(txt)
-            else txt.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (tx0.startsWith("[") || tx0.startsWith("{")) listOf(tx0)
+            else tx0.lines().map { it.trim() }.filter { it.isNotEmpty() }
         var added = 0
         candidates.forEach { if (addProfile(it)) added++ }
         if (added == 0) toast(t("paste_fail")) else { toast("${t("added")} ($added)"); error = null }
+    }
+
+    fun pasteFromClipboard() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        importText(cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString())
+    }
+
+    val qrLauncher = rememberLauncherForActivityResult(
+        com.journeyapps.barcodescanner.ScanContract()
+    ) { res -> if (res.contents != null) importText(res.contents) }
+
+    fun scanQr() {
+        qrLauncher.launch(
+            com.journeyapps.barcodescanner.ScanOptions()
+                .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                .setBeepEnabled(false)
+                .setOrientationLocked(false)
+                .setPrompt("")
+        )
     }
 
     fun runPing() {
@@ -293,7 +311,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             onPickServer = { tab = 1 },
                             onAdd = { showAdd = true },
                             onPaste = ::pasteFromClipboard,
-                            onQr = { toast(t("qr_soon")) }
+                            onQr = ::scanQr
                         )
                         1 -> ServersTab(
                             profiles = profiles,
@@ -308,7 +326,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             onRefresh = { runPing() },
                             onAdd = { showAdd = true },
                             onPaste = ::pasteFromClipboard,
-                            onQr = { toast(t("qr_soon")) }
+                            onQr = ::scanQr
                         )
                         else -> SettingsTab(
                             t = ::t,
