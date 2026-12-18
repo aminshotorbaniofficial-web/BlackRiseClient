@@ -51,5 +51,11 @@
                 <action android:name="android.net.VpnService" />
             </intent-filter>
         </service>
+        <activity
+            android:name=".PortraitCaptureActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:windowSoftInputMode="stateAlwaysHidden" />
     </application>
 </manifest>
