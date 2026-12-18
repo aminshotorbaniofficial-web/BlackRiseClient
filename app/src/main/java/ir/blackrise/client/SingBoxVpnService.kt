@@ -215,7 +215,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
                     b.addRoute(a.address(), a.prefix())
                 }
             } else if (options.getInet4Address().hasNext()) {
-                b.addRoute("0.0.0.0", 0)
+                AppRouting.addRoutes(b, applicationContext)
             }
 
             val r6 = options.getInet6RouteAddress()
@@ -228,12 +228,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
                 b.addRoute("::", 0)
             }
 
-            var hasInclude = false
-            val inc = options.getIncludePackage()
-            while (inc.hasNext()) { hasInclude = true; b.addAllowedApplication(inc.next()) }
-            val exc = options.getExcludePackage()
-            while (exc.hasNext()) b.addDisallowedApplication(exc.next())
-            if (excludeSelf && !hasInclude) runCatching { b.addDisallowedApplication(packageName) }
+            AppRouting.addApps(b, applicationContext)
         }
 
         val pfd = b.establish()
