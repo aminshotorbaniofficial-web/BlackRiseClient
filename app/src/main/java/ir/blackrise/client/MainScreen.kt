@@ -69,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -81,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,6 +129,10 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var showLogs by remember { mutableStateOf(false) }
     var deleteIdx by remember { mutableStateOf<Int?>(null) }
     var query by remember { mutableStateOf("") }
+    val routing = remember { AppRouting(context) }
+    var rMode by remember { mutableStateOf(routing.mode) }
+    var rApps by remember { mutableStateOf(routing.packages) }
+    var showApps by remember { mutableStateOf(false) }
     val pings = remember { mutableStateMapOf<String, Int>() }   // -1 testing, -2 n/a, else ms
     val flags = remember {
         mutableStateMapOf<String, Boolean>().also { m -> UiPrefs.DEFAULTS.keys.forEach { m[it] = ui.get(it) } }
@@ -338,6 +344,13 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             core = core,
                             onCore = { core = it; store.core = it },
                             flags = flags,
+                            routeMode = rMode,
+                            routeCount = rApps.size,
+                            onRouteMode = {
+                                rMode = it; routing.mode = it
+                                toast("Applies on next connect")
+                            },
+                            onManageApps = { showApps = true },
                             onFlag = { k, v -> flags[k] = v; ui.set(k, v) },
                             onReset = {
                                 ui.reset()
@@ -384,6 +397,14 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     }
 
     if (showLogs) LogDialog(onClose = { showLogs = false })
+
+    if (showApps) {
+        AppPickerDialog(
+            initial = rApps,
+            onDismiss = { showApps = false },
+            onSave = { rApps = it; routing.packages = it; showApps = false; toast("Applies on next connect") }
+        )
+    }
 
     deleteIdx?.let { idx ->
         AlertDialog(
@@ -802,6 +823,10 @@ private fun SettingsTab(
     core: String,
     onCore: (String) -> Unit,
     flags: Map<String, Boolean>,
+    routeMode: String,
+    routeCount: Int,
+    onRouteMode: (String) -> Unit,
+    onManageApps: () -> Unit,
     onFlag: (String, Boolean) -> Unit,
     onReset: () -> Unit,
     onToast: (String) -> Unit,
@@ -912,8 +937,14 @@ private fun SettingsTab(
 
         Group(
             "PER-APP PROXY", listOf(
-                vl(p.accent2, Icons24.apps, "Proxy mode", "All apps, selected apps, or exclude selected", "All apps"),
-                vl(p.accent2, Icons24.apps, "Manage apps", "Choose which apps use the tunnel", "0 excluded")
+                SRow(p.accent2, Icons24.apps, "Proxy mode", "All apps, selected apps, or exclude selected",
+                    value = when (routeMode) { "include" -> "Selected apps"; "exclude" -> "Exclude selected"; else -> "All apps" },
+                    action = {
+                        onRouteMode(when (routeMode) { "all" -> "include"; "include" -> "exclude"; else -> "all" })
+                    }),
+                SRow(p.accent2, Icons24.apps, "Manage apps", "Choose which apps use the tunnel · applies on next connect",
+                    value = if (routeCount == 0) "None" else if (routeMode == "exclude") "$routeCount excluded" else "$routeCount selected",
+                    action = onManageApps)
             )
         )
 
@@ -1135,5 +1166,95 @@ private fun AddDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(t("cancel"), color = p.sub) }
         }
+    )
+}
+
+private class AppInfo(val label: String, val pkg: String, val icon: androidx.compose.ui.graphics.ImageBitmap?)
+
+@Composable
+private fun AppPickerDialog(initial: Set<String>, onDismiss: () -> Unit, onSave: (Set<String>) -> Unit) {
+    val context = LocalContext.current
+    val p = LocalPalette.current
+    var apps by remember { mutableStateOf<List<AppInfo>?>(null) }
+    val picked = remember { mutableStateListOf<String>().also { it.addAll(initial) } }
+    var q by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = context.packageManager
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(i, 0)
+                .map { it.activityInfo.packageName to it }
+                .distinctBy { it.first }
+                .filter { it.first != context.packageName }
+                .map { (pkg, ri) ->
+                    AppInfo(
+                        ri.loadLabel(pm).toString(), pkg,
+                        runCatching {
+                            ri.loadIcon(pm).toBitmap(64, 64).asImageBitmap()
+                        }.getOrNull()
+                    )
+                }
+                .sortedBy { it.label.lowercase() }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.panel,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Manage apps", color = p.text, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.height(420.dp)) {
+                val sShape = RoundedCornerShape(14.dp)
+                Box(
+                    Modifier.fillMaxWidth().clip(sShape).background(p.bg).border(1.dp, p.line, sShape)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    if (q.isEmpty()) Txt("Search apps…", p.sub, 13f)
+                    BasicTextField(
+                        value = q, onValueChange = { q = it }, singleLine = true,
+                        textStyle = TextStyle(color = p.text, fontSize = 13.sp),
+                        cursorBrush = SolidColor(p.accent), modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                val list = apps
+                if (list == null) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Txt("…", p.sub, 16f) }
+                } else {
+                    val shown = list.filter { q.isBlank() || it.label.contains(q, true) || it.pkg.contains(q, true) }
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize()) {
+                        items(shown.size) { idx ->
+                            val a = shown[idx]
+                            val on = a.pkg in picked
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable { if (on) picked.remove(a.pkg) else picked.add(a.pkg) }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (a.icon != null) androidx.compose.foundation.Image(a.icon, null, Modifier.size(32.dp))
+                                else Box(Modifier.size(32.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Txt(a.label, p.text, 13.5f, FontWeight.SemiBold)
+                                    Txt(a.pkg, p.sub, 10.5f)
+                                }
+                                Toggle(on)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(picked.toSet()) },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentText)
+            ) { Text("Save (${picked.size})") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.sub) } }
     )
 }
