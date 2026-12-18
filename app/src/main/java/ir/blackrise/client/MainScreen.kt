@@ -179,6 +179,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             com.journeyapps.barcodescanner.ScanOptions()
                 .setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
                 .setBeepEnabled(false)
+                .setCaptureActivity(PortraitCaptureActivity::class.java)
                 .setOrientationLocked(false)
                 .setPrompt("")
         )
