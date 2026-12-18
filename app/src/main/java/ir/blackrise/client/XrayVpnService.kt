@@ -66,10 +66,10 @@ class XrayVpnService : VpnService() {
                 val b = Builder().setSession("BlackRise").setMtu(1500)
                 if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
                 b.addAddress(TUN_ADDR, 30)
-                b.addRoute("0.0.0.0", 0)
+                AppRouting.addRoutes(b, applicationContext)
                 b.addDnsServer("1.1.1.1")
                 b.addDnsServer("8.8.8.8")
-                runCatching { b.addDisallowedApplication(packageName) }
+                AppRouting.addApps(b, applicationContext)
                 val p = b.establish() ?: throw Exception("VPN permission missing or revoked")
                 pfd = p
 
