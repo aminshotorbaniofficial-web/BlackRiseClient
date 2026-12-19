@@ -138,6 +138,17 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var showBackup by remember { mutableStateOf(false) }
     var dnsId by remember { mutableStateOf(ui.str("dns", "cloudflare")) }
     var mtu by remember { mutableStateOf(ui.str("mtu", "1500")) }
+    var toastText by remember { mutableStateOf("") }
+    var toastOn by remember { mutableStateOf(false) }
+    var toastSeq by remember { mutableStateOf(0) }
+
+    fun t(key: String) = tr(lang, key)
+    fun toast(msg: String) { toastText = msg; toastOn = true; toastSeq++ }
+
+    LaunchedEffect(toastSeq) {
+        if (toastSeq > 0) { delay(1500); toastOn = false }
+    }
+
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -168,16 +179,6 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
         mutableStateMapOf<String, Boolean>().also { m -> UiPrefs.DEFAULTS.keys.forEach { m[it] = ui.get(it) } }
     }
 
-    var toastText by remember { mutableStateOf("") }
-    var toastOn by remember { mutableStateOf(false) }
-    var toastSeq by remember { mutableStateOf(0) }
-
-    fun t(key: String) = tr(lang, key)
-    fun toast(msg: String) { toastText = msg; toastOn = true; toastSeq++ }
-
-    LaunchedEffect(toastSeq) {
-        if (toastSeq > 0) { delay(1500); toastOn = false }
-    }
 
     fun addProfile(text: String): Boolean {
         if (VpnController.validate(text) != null) return false
