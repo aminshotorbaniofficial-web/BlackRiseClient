@@ -17,6 +17,22 @@ class AppRouting(ctx: Context) {
         set(v) { p.edit().putStringSet("pkgs", v.toSet()).apply() }
 
     companion object {
+        val DNS = linkedMapOf(
+            "cloudflare" to listOf("1.1.1.1", "1.0.0.1"),
+            "google" to listOf("8.8.8.8", "8.8.4.4"),
+            "quad9" to listOf("9.9.9.9", "149.112.112.112"),
+            "adguard" to listOf("94.140.14.14", "94.140.15.15")
+        )
+
+        /** DNS servers pushed to the TUN. "Block ads" forces AdGuard DNS (ad/tracker filtering). */
+        fun dnsServers(ctx: Context): List<String> {
+            val ui = UiPrefs(ctx)
+            if (ui.get("blockads")) return DNS.getValue("adguard")
+            return DNS[ui.str("dns", "cloudflare")] ?: DNS.getValue("cloudflare")
+        }
+
+        fun mtu(ctx: Context): Int = UiPrefs(ctx).str("mtu", "1500").toIntOrNull()?.coerceIn(1280, 1500) ?: 1500
+
         private val LAN = listOf(
             "10.0.0.0" to 8, "172.16.0.0" to 12, "192.168.0.0" to 16, "169.254.0.0" to 16
         )
