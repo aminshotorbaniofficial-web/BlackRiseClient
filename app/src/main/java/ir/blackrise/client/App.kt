@@ -19,6 +19,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         CoreLog.init(this)
+        VpnController.watch(this)
         try {
             Os.setenv("GODEBUG", "asyncpreemptoff=1", true)
             Log.e("BlackRiseApp", "GODEBUG set, read-back = " + System.getenv("GODEBUG"))
