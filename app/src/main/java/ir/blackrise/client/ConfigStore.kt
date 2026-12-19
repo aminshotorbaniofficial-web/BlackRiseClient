@@ -4,7 +4,9 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Profile(val name: String, val config: String)
+data class Profile(val name: String, val config: String, val sub: String = "")
+
+data class Sub(val name: String, val url: String, val updated: Long = 0L, val count: Int = 0)
 
 class ConfigStore(context: Context) {
     private val prefs = context.getSharedPreferences("blackrise", Context.MODE_PRIVATE)
@@ -13,13 +15,13 @@ class ConfigStore(context: Context) {
         val arr = JSONArray(prefs.getString("profiles", "[]"))
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Profile(o.getString("name"), o.getString("config"))
+            Profile(o.getString("name"), o.getString("config"), o.optString("sub", ""))
         }
     }.getOrDefault(emptyList())
 
     fun save(list: List<Profile>) {
         val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("name", it.name).put("config", it.config)) }
+        list.forEach { arr.put(JSONObject().put("name", it.name).put("config", it.config).put("sub", it.sub)) }
         prefs.edit().putString("profiles", arr.toString()).apply()
     }
 
@@ -39,4 +41,25 @@ class ConfigStore(context: Context) {
     var theme: Int
         get() = prefs.getInt("theme", 1)
         set(v) { prefs.edit().putInt("theme", v).apply() }
+
+    fun loadSubs(): List<Sub> = runCatching {
+        val arr = JSONArray(prefs.getString("subs", "[]"))
+        (0 until arr.length()).map {
+            val o = arr.getJSONObject(it)
+            Sub(o.getString("name"), o.getString("url"), o.optLong("updated", 0L), o.optInt("count", 0))
+        }
+    }.getOrDefault(emptyList())
+
+    fun saveSubs(list: List<Sub>) {
+        val arr = JSONArray()
+        list.forEach {
+            arr.put(JSONObject().put("name", it.name).put("url", it.url).put("updated", it.updated).put("count", it.count))
+        }
+        prefs.edit().putString("subs", arr.toString()).apply()
+    }
+
+    /** Auto-update interval in hours (0 = off). */
+    var autoHours: Int
+        get() = prefs.getInt("auto_hours", 12)
+        set(v) { prefs.edit().putInt("auto_hours", v).apply() }
 }
