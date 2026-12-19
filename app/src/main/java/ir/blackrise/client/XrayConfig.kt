@@ -42,7 +42,10 @@ object XrayConfig {
     fun hostOf(text: String): String = parse(text).host
 
     /** Throws IllegalArgumentException with a readable message on bad input. */
-    fun fromLink(raw: String, socksPort: Int, addressOverride: String?): String {
+    /** Optional tuning from Settings > Core tuning. */
+    class Tune(val mux: Boolean = false, val tfo: Boolean = false, val frag: Boolean = false)
+
+    fun fromLink(raw: String, socksPort: Int, addressOverride: String?, tune: Tune = Tune()): String {
         val l = parse(raw)
         val addr = addressOverride ?: l.host
 
@@ -84,6 +87,30 @@ object XrayConfig {
         }
         ob.put("streamSettings", stream(l))
 
+        val outs = JSONArray().put(ob).put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
+        run {
+            val ss = ob.getJSONObject("streamSettings")
+            val sock = ss.getJSONObject("sockopt")
+            val net = ss.getString("network")
+            val sec = ss.getString("security")
+            if (tune.tfo && net in listOf("tcp", "ws", "httpupgrade", "grpc")) sock.put("tcpFastOpen", true)
+            if (tune.frag && (sec == "tls" || sec == "reality") && net != "kcp") {
+                sock.put("dialerProxy", "fragment")
+                outs.put(
+                    JSONObject().put("tag", "fragment").put("protocol", "freedom").put(
+                        "settings", JSONObject().put(
+                            "fragment", JSONObject().put("packets", "tlshello")
+                                .put("length", "100-200").put("interval", "10-20")
+                        )
+                    )
+                )
+            }
+            // Mux is incompatible with XTLS Vision flow and pointless for multiplexed transports.
+            if (tune.mux && l.q["flow"].isNullOrEmpty() && net in listOf("tcp", "ws", "httpupgrade")) {
+                ob.put("mux", JSONObject().put("enabled", true).put("concurrency", 8))
+            }
+        }
+
         val root = JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
             .put(
@@ -93,11 +120,7 @@ object XrayConfig {
                         .put("settings", JSONObject().put("auth", "noauth").put("udp", true).put("ip", "127.0.0.1"))
                 )
             )
-            .put(
-                "outbounds", JSONArray().put(ob).put(
-                    JSONObject().put("tag", "direct").put("protocol", "freedom")
-                )
-            )
+            .put("outbounds", outs)
         return root.toString()
     }
 
