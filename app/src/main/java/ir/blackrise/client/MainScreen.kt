@@ -101,6 +101,8 @@ fun formatBytes(b: Long): String = when {
 fun formatDuration(s: Long): String =
     String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60)
 
+private val DNS_NAMES = mapOf("cloudflare" to "Cloudflare", "google" to "Google", "quad9" to "Quad9", "adguard" to "AdGuard")
+
 private val EaseCss = CubicBezierEasing(.25f, .1f, .25f, 1f)
 
 @Composable
@@ -133,6 +135,30 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     val subs = remember { mutableStateListOf<Sub>().also { it.addAll(store.loadSubs()) } }
     var autoHours by remember { mutableStateOf(store.autoHours) }
     var showSubs by remember { mutableStateOf(false) }
+    var showBackup by remember { mutableStateOf(false) }
+    var dnsId by remember { mutableStateOf(ui.str("dns", "cloudflare")) }
+    var mtu by remember { mutableStateOf(ui.str("mtu", "1500")) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(Backup.export(context).toByteArray()) }
+            }.isSuccess
+            toast(if (ok) "Backup saved" else "Backup failed")
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val r = runCatching {
+                val txt = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                Backup.import(context, txt)
+            }
+            if (r.isSuccess) (context as? Activity)?.recreate() else toast("Restore failed: ${r.exceptionOrNull()?.message}")
+        }
+    }
     var subBusy by remember { mutableStateOf(false) }
     var rMode by remember { mutableStateOf(routing.mode) }
     var rApps by remember { mutableStateOf(routing.packages) }
@@ -405,6 +431,20 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             core = core,
                             onCore = { core = it; store.core = it },
                             flags = flags,
+                            dnsName = DNS_NAMES[dnsId] ?: "Cloudflare",
+                            mtu = mtu,
+                            onDns = {
+                                val ids = AppRouting.DNS.keys.toList()
+                                dnsId = ids[(ids.indexOf(dnsId) + 1) % ids.size]
+                                ui.setStr("dns", dnsId)
+                                toast("Applies on next connect")
+                            },
+                            onMtu = {
+                                mtu = when (mtu) { "1280" -> "1400"; "1400" -> "1500"; else -> "1280" }
+                                ui.setStr("mtu", mtu)
+                                toast("Applies on next connect")
+                            },
+                            onBackup = { showBackup = true },
                             subCount = subs.size,
                             autoHours = autoHours,
                             onSubs = { showSubs = true },
@@ -483,6 +523,27 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 }
             },
             onDismiss = { showSubs = false }
+        )
+    }
+
+    if (showBackup) {
+        val p2 = LocalPalette.current
+        AlertDialog(
+            onDismissRequest = { showBackup = false },
+            containerColor = p2.panel,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Backup & restore", color = p2.text, fontWeight = FontWeight.Bold) },
+            text = { Text("Servers, subscriptions and settings in one JSON file. Keep it private: it contains your server credentials.", color = p2.sub, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = { showBackup = false; exportLauncher.launch("blackrise-backup.json") }) {
+                    Text("Export", color = p2.accent, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackup = false; importLauncher.launch(arrayOf("*/*")) }) {
+                    Text("Restore", color = p2.sub)
+                }
+            }
         )
     }
 
@@ -912,6 +973,11 @@ private fun SettingsTab(
     core: String,
     onCore: (String) -> Unit,
     flags: Map<String, Boolean>,
+    dnsName: String,
+    mtu: String,
+    onDns: () -> Unit,
+    onMtu: () -> Unit,
+    onBackup: () -> Unit,
     subCount: Int,
     autoHours: Int,
     onSubs: () -> Unit,
@@ -994,9 +1060,9 @@ private fun SettingsTab(
         Group(
             "ROUTING & DNS", listOf(
                 vl(blue, Icons24.route, "Domain strategy", "How domains are resolved before routing", "IP on demand"),
-                vl(blue, Icons24.dns, "DNS servers", "Remote 1.1.1.1 · Direct 223.5.5.5", "Configure"),
+                SRow(blue, Icons24.dns, "DNS servers", "Tap to switch · Block ads forces AdGuard", value = dnsName, action = onDns),
                 tg(purple, Icons24.dns, "Fake DNS", "Speeds up routing decisions, may break some apps", "fakedns"),
-                tg(p.ok, Icons24.shield, "Block ads & trackers", "Filter known ad and tracker domains", "blockads"),
+                tg(p.ok, Icons24.shield, "Block ads & trackers", "Filter ads and trackers via AdGuard DNS", "blockads"),
                 tg(blue, Icons24.route, "Enable IPv6", "Off avoids IPv6 leaking outside the tunnel", "ipv6")
             )
         )
@@ -1024,7 +1090,7 @@ private fun SettingsTab(
                 tg(purple, Icons24.layers, "Multiplexing (Mux)", "Share one connection across streams", "mux"),
                 tg(p.accent2, Icons24.bolt, "TCP Fast Open", "Lower handshake latency on supported networks", "tfo"),
                 tg(purple, Icons24.split, "Fragment", "Split the TLS handshake to evade deep packet inspection", "frag"),
-                vl(p.sub, Icons24.tune, "MTU", "Tunnel interface packet size", "1500")
+                SRow(p.sub, Icons24.tune, "MTU", "Tunnel packet size · lower it if pages stall", value = mtu, action = onMtu)
             )
         )
 
@@ -1063,7 +1129,7 @@ private fun SettingsTab(
         Group(
             "APPLICATION", listOf(
                 vl(p.accent, Icons24.info, "About", "Version, licences and Xray / sing-box cores", "BlackRise"),
-                vl(p.accent2, Icons24.cloud, "Backup & restore", "Export or import your servers and settings", ""),
+                SRow(p.accent2, Icons24.cloud, "Backup & restore", "Export or import your servers and settings", value = "", action = onBackup),
                 vl(amber, Icons24.info, "Rate app", null, "")
             )
         )
