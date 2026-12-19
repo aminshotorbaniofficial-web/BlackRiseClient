@@ -265,6 +265,8 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
         }
         status = Status.CONNECTING
         error = null
+        VpnController.userStopped = false
+        VpnController.lastConfig = prof.config
         scope.launch {
             val r = VpnController.connect(context, prof.config)
             status = if (r.isSuccess) Status.CONNECTED else Status.IDLE
@@ -280,6 +282,12 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     LaunchedEffect(sbState) {
         if (sbState == CoreState.IDLE && status == Status.CONNECTED && !VpnManager.isUp()) {
             status = Status.IDLE
+            SingBoxVpnService.lastError?.let { error = it }
+        }
+        // Tunnel came back by itself (auto-reconnect)
+        if (sbState == CoreState.CONNECTED && status == Status.IDLE) {
+            status = Status.CONNECTED
+            error = null
         }
     }
 
