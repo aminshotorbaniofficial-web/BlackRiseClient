@@ -32,9 +32,12 @@ class XrayVpnService : VpnService() {
 
     private var pfd: ParcelFileDescriptor? = null
     @Volatile private var running = false
+    @Volatile private var everUp = false
+    @Volatile private var held = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            VpnController.userStopped = true
             Thread { shutdown() }.start()
             return START_NOT_STICKY
         }
@@ -58,7 +61,7 @@ class XrayVpnService : VpnService() {
                 XrayRunner.onDied = {
                     CoreLog.add("svc", "Xray died unexpectedly, stopping VPN")
                     SingBoxVpnService.lastError = "Xray stopped unexpectedly"
-                    Thread { shutdown() }.start()
+                    Thread { holdOrShutdown() }.start()
                 }
                 XrayRunner.start(applicationContext, json, port)
 
@@ -71,7 +74,9 @@ class XrayVpnService : VpnService() {
                 b.addDnsServer("8.8.8.8")
                 AppRouting.addApps(b, applicationContext)
                 val p = b.establish() ?: throw Exception("VPN permission missing or revoked")
+                val old = pfd
                 pfd = p
+                runCatching { old?.close() }
 
                 val cfg = File(filesDir, "hev-socks5-tunnel.yaml")
                 cfg.writeText(
@@ -91,6 +96,8 @@ class XrayVpnService : VpnService() {
                 )
                 if (!TProxyService.start(cfg.absolutePath, p.fd)) throw Exception("tun2socks failed to start")
 
+                everUp = true
+                held = false
                 SingBoxVpnService.state.value = CoreState.CONNECTED
                 CoreLog.add("svc", "connected")
                 Thread {
@@ -101,14 +108,34 @@ class XrayVpnService : VpnService() {
             } catch (e: Throwable) {
                 CoreLog.add("svc", "start failed: ${e.message ?: e}")
                 SingBoxVpnService.lastError = e.message ?: e.toString()
-                shutdown()
+                holdOrShutdown()
             }
         }.start()
         return START_NOT_STICKY
     }
 
+    /** Kill switch: if the core dies after the tunnel was up, keep the TUN open (nobody reads it = traffic blocked). */
+    private fun holdOrShutdown() {
+        val ks = UiPrefs(applicationContext).get("killswitch")
+        if (ks && !VpnController.userStopped && (everUp || held) && pfd != null) hold() else shutdown()
+    }
+
+    @Synchronized
+    private fun hold() {
+        XrayRunner.onDied = null
+        runCatching { TProxyService.stop() }
+        XrayRunner.stop()
+        running = false
+        held = true
+        SingBoxVpnService.lastError = "Connection lost - traffic blocked by kill switch"
+        CoreLog.add("svc", "kill switch: tunnel kept up, traffic blocked until reconnect")
+        SingBoxVpnService.state.value = CoreState.IDLE
+    }
+
     @Synchronized
     private fun shutdown() {
+        held = false
+        everUp = false
         XrayRunner.onDied = null
         runCatching { TProxyService.stop() }
         runCatching { pfd?.close() }
@@ -148,6 +175,13 @@ class XrayVpnService : VpnService() {
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(pi)
             .setOngoing(true)
+            .addAction(
+                0, "Disconnect",
+                PendingIntent.getService(
+                    this, 1, Intent(this, XrayVpnService::class.java).setAction(ACTION_STOP),
+                    PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .build()
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
