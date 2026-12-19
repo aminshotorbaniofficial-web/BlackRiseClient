@@ -66,12 +66,14 @@ class XrayVpnService : VpnService() {
                 XrayRunner.start(applicationContext, json, port)
 
                 if (!TProxyService.load()) throw Exception("tun2socks library (libhev-socks5-tunnel.so) is missing in this build")
-                val b = Builder().setSession("BlackRise").setMtu(1500)
+                val mtu = AppRouting.mtu(applicationContext)
+                val dns = AppRouting.dnsServers(applicationContext)
+                CoreLog.add("svc", "mtu=$mtu dns=$dns")
+                val b = Builder().setSession("BlackRise").setMtu(mtu)
                 if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
                 b.addAddress(TUN_ADDR, 30)
                 AppRouting.addRoutes(b, applicationContext)
-                b.addDnsServer("1.1.1.1")
-                b.addDnsServer("8.8.8.8")
+                dns.forEach { b.addDnsServer(it) }
                 AppRouting.addApps(b, applicationContext)
                 val p = b.establish() ?: throw Exception("VPN permission missing or revoked")
                 val old = pfd
@@ -82,7 +84,7 @@ class XrayVpnService : VpnService() {
                 cfg.writeText(
                     """
                     tunnel:
-                      mtu: 1500
+                      mtu: $mtu
                       ipv4: $TUN_ADDR
                     socks5:
                       port: $port
