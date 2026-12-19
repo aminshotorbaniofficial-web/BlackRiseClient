@@ -130,6 +130,10 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var deleteIdx by remember { mutableStateOf<Int?>(null) }
     var query by remember { mutableStateOf("") }
     val routing = remember { AppRouting(context) }
+    val subs = remember { mutableStateListOf<Sub>().also { it.addAll(store.loadSubs()) } }
+    var autoHours by remember { mutableStateOf(store.autoHours) }
+    var showSubs by remember { mutableStateOf(false) }
+    var subBusy by remember { mutableStateOf(false) }
     var rMode by remember { mutableStateOf(routing.mode) }
     var rApps by remember { mutableStateOf(routing.packages) }
     var showApps by remember { mutableStateOf(false) }
@@ -160,6 +164,40 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
         return true
     }
 
+    fun applyLinks(sub: Sub, links: List<String>) {
+        val cur = profiles.getOrNull(selected)?.config
+        profiles.removeAll { it.sub == sub.url }
+        links.forEach { profiles.add(Profile(VpnController.defaultName(it), it, sub.url)) }
+        store.save(profiles)
+        val idx = profiles.indexOfFirst { it.config == cur }
+        selected = if (idx >= 0) idx else selected.coerceIn(0, maxOf(0, profiles.size - 1))
+        store.selected = selected
+    }
+
+    suspend fun refreshSub(sub: Sub, quiet: Boolean = false) {
+        val r = withContext(Dispatchers.IO) { runCatching { SubFetcher.fetch(sub.url) } }
+        r.onSuccess { links ->
+            if (links.isEmpty()) { if (!quiet) toast("No valid servers in subscription"); return }
+            applyLinks(sub, links)
+            val i = subs.indexOfFirst { it.url == sub.url }
+            if (i >= 0) subs[i] = sub.copy(updated = System.currentTimeMillis(), count = links.size)
+            store.saveSubs(subs)
+            if (!quiet) toast("${sub.name}: ${links.size} servers")
+        }.onFailure { if (!quiet) toast("Update failed: ${it.message ?: it}") }
+    }
+
+    fun addSubscription(url: String) {
+        if (subs.any { it.url == url }) { toast("Already added"); return }
+        val sub = Sub(SubFetcher.nameOf(url), url)
+        subs.add(sub)
+        store.saveSubs(subs)
+        scope.launch {
+            subBusy = true
+            refreshSub(sub)
+            subBusy = false
+        }
+    }
+
     fun importText(txt: String?) {
         val tx0 = txt?.trim()
         if (tx0.isNullOrBlank()) { toast(t("paste_fail")); return }
@@ -167,8 +205,13 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             if (tx0.startsWith("[") || tx0.startsWith("{")) listOf(tx0)
             else tx0.lines().map { it.trim() }.filter { it.isNotEmpty() }
         var added = 0
-        candidates.forEach { if (addProfile(it)) added++ }
-        if (added == 0) toast(t("paste_fail")) else { toast("${t("added")} ($added)"); error = null }
+        var subAdded = false
+        candidates.forEach {
+            if (it.startsWith("http://") || it.startsWith("https://")) { addSubscription(it); subAdded = true }
+            else if (addProfile(it)) added++
+        }
+        if (added == 0 && !subAdded) toast(t("paste_fail"))
+        else if (added > 0) { toast("${t("added")} ($added)"); error = null }
     }
 
     fun pasteFromClipboard() {
@@ -203,6 +246,15 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     }
 
     LaunchedEffect(tab, profiles.size) { if (tab == 1) runPing() }
+
+    LaunchedEffect(Unit) {
+        if (autoHours > 0 && status == Status.IDLE) {
+            val limit = autoHours * 3600_000L
+            subs.toList().forEach {
+                if (System.currentTimeMillis() - it.updated > limit) refreshSub(it, quiet = true)
+            }
+        }
+    }
 
     fun doConnect() {
         val prof = profiles.getOrNull(selected)
@@ -325,6 +377,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             selected = selected,
                             connected = status != Status.IDLE,
                             pings = pings,
+                            providers = subs.size,
                             query = query,
                             onQuery = { query = it },
                             t = ::t,
@@ -344,6 +397,13 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             core = core,
                             onCore = { core = it; store.core = it },
                             flags = flags,
+                            subCount = subs.size,
+                            autoHours = autoHours,
+                            onSubs = { showSubs = true },
+                            onAutoHours = {
+                                autoHours = when (autoHours) { 6 -> 12; 12 -> 24; 24 -> 0; else -> 6 }
+                                store.autoHours = autoHours
+                            },
                             routeMode = rMode,
                             routeCount = rApps.size,
                             onRouteMode = {
@@ -397,6 +457,26 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     }
 
     if (showLogs) LogDialog(onClose = { showLogs = false })
+
+    if (showSubs) {
+        SubsDialog(
+            subs = subs,
+            busy = subBusy,
+            onAdd = { addSubscription(it) },
+            onRefresh = { sub -> scope.launch { subBusy = true; refreshSub(sub); subBusy = false } },
+            onDelete = { sub ->
+                subs.removeAll { it.url == sub.url }
+                store.saveSubs(subs)
+                if (status == Status.IDLE) {
+                    profiles.removeAll { it.sub == sub.url }
+                    store.save(profiles)
+                    selected = selected.coerceIn(0, maxOf(0, profiles.size - 1))
+                    store.selected = selected
+                }
+            },
+            onDismiss = { showSubs = false }
+        )
+    }
 
     if (showApps) {
         AppPickerDialog(
@@ -628,6 +708,7 @@ private fun ServersTab(
     selected: Int,
     connected: Boolean,
     pings: Map<String, Int>,
+    providers: Int,
     query: String,
     onQuery: (String) -> Unit,
     t: (String) -> String,
@@ -643,7 +724,7 @@ private fun ServersTab(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
             Column {
                 Txt(t("servers"), p.text, 21f, FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
-                Txt("${profiles.size} · 1 provider", p.sub, 12f)
+                Txt("${profiles.size} · $providers provider" + if (providers == 1) "" else "s", p.sub, 12f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconBtn(Icons24.refresh, false, onRefresh)
@@ -823,6 +904,10 @@ private fun SettingsTab(
     core: String,
     onCore: (String) -> Unit,
     flags: Map<String, Boolean>,
+    subCount: Int,
+    autoHours: Int,
+    onSubs: () -> Unit,
+    onAutoHours: () -> Unit,
     routeMode: String,
     routeCount: Int,
     onRouteMode: (String) -> Unit,
@@ -950,8 +1035,10 @@ private fun SettingsTab(
 
         Group(
             "PROVIDERS", listOf(
-                vl(p.ok, Icons24.link, "Subscriptions", "Add and refresh provider links", "1"),
-                vl(p.ok, Icons24.refresh, "Auto-update", "How often subscriptions refresh", "12h"),
+                SRow(p.ok, Icons24.link, "Subscriptions", "Add and refresh provider links",
+                    value = subCount.toString(), action = onSubs),
+                SRow(p.ok, Icons24.refresh, "Auto-update", "How often subscriptions refresh (on app start)",
+                    value = if (autoHours == 0) "Off" else "${autoHours}h", action = onAutoHours),
                 vl(p.ok, Icons24.gauge, "Ping settings", "Method, test URL and timeout", "TCP · 3000ms")
             )
         )
@@ -1256,5 +1343,60 @@ private fun AppPickerDialog(initial: Set<String>, onDismiss: () -> Unit, onSave:
             ) { Text("Save (${picked.size})") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.sub) } }
+    )
+}
+
+@Composable
+private fun SubsDialog(
+    subs: List<Sub>,
+    busy: Boolean,
+    onAdd: (String) -> Unit,
+    onRefresh: (Sub) -> Unit,
+    onDelete: (Sub) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalPalette.current
+    var url by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.panel,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Subscriptions", color = p.text, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = url, onValueChange = { url = it },
+                    label = { Text("https://…") }, singleLine = true,
+                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { val u = url.trim(); if (u.startsWith("http")) { onAdd(u); url = "" } },
+                    enabled = !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentText)
+                ) { Text(if (busy) "…" else "Add subscription") }
+                Spacer(Modifier.height(12.dp))
+                subs.forEach { sub ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Txt(sub.name, p.text, 13.5f, FontWeight.Bold)
+                            val age = if (sub.updated == 0L) "never updated" else {
+                                val m = (System.currentTimeMillis() - sub.updated) / 60000
+                                if (m < 60) "${m}m ago" else if (m < 1440) "${m / 60}h ago" else "${m / 1440}d ago"
+                            }
+                            Txt("${sub.count} servers · $age", p.sub, 11f)
+                        }
+                        IconBtn(Icons24.refresh, false) { if (!busy) onRefresh(sub) }
+                        IconBtn(Icons24.close, false) { onDelete(sub) }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = p.accent) } }
     )
 }
