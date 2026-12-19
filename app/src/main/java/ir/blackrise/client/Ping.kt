@@ -66,12 +66,15 @@ class UiPrefs(ctx: Context) {
     companion object {
         val DEFAULTS = mapOf(
             "autoboot" to false, "autoreconnect" to true, "lock" to true, "lan" to true,
-            "killswitch" to true, "fakedns" to false, "blockads" to true, "ipv6" to false,
+            "killswitch" to true, "fakedns" to false, "blockads" to false, "ipv6" to false,
             "mux" to true, "tfo" to false, "frag" to false, "biometric" to false,
             "clearstats" to false, "crashrep" to true, "mem" to false
         )
     }
     fun get(k: String): Boolean = p.getBoolean(k, DEFAULTS[k] ?: false)
     fun set(k: String, v: Boolean) = p.edit().putBoolean(k, v).apply()
+    fun str(k: String, def: String): String = p.getString(k, def) ?: def
+    fun setStr(k: String, v: String) = p.edit().putString(k, v).apply()
+    fun all(): Map<String, *> = p.all
     fun reset() = p.edit().clear().apply()
 }
