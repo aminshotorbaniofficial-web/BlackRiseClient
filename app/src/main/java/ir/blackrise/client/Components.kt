@@ -137,6 +137,7 @@ object Icons24 {
     val bolt = listOf("M13 3L4 14h6l-1 7l9-11h-6z")
     val search = listOf(circ(11f, 11f, 7f), "M21 21l-4.3-4.3")
     val folder = listOf("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
+    val close = listOf("M6 6l12 12M18 6L6 18")
     val chev = listOf("M9 6l6 6l-6 6")
     val check = listOf("M5 13l4 4L19 7")
     val down = listOf("M12 4v13M6 11l6 6l6-6")
