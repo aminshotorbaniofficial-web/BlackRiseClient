@@ -5,7 +5,11 @@ import android.content.Intent
 import android.net.TrafficStats
 import android.os.Process
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -13,6 +17,50 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Picks the right core (sing-box or WireGuard) for a profile and drives it. */
 object VpnController {
     private var baseRx = 0L
+
+    /** True once the user pressed disconnect (or never connected): no auto-reconnect then. */
+    @Volatile var userStopped = true
+    @Volatile var lastConfig: String? = null
+    @Volatile var reconnecting = false
+    private var watching = false
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Call once at app start: re-connects when the tunnel drops by itself (if enabled in Settings). */
+    fun watch(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext
+        appScope.launch {
+            var prev = SingBoxVpnService.state.value
+            SingBoxVpnService.state.collect { s ->
+                if (prev == CoreState.CONNECTED && s == CoreState.IDLE && !userStopped && !reconnecting) {
+                    reconnectLoop(app)
+                }
+                prev = s
+            }
+        }
+    }
+
+    private fun reconnectLoop(app: Context) {
+        if (!UiPrefs(app).get("autoreconnect")) return
+        val cfg = lastConfig ?: return
+        reconnecting = true
+        appScope.launch {
+            try {
+                for (i in 1..20) {
+                    delay(minOf(3000L * i, 30000L))
+                    if (userStopped) return@launch
+                    CoreLog.add("ctl", "auto-reconnect attempt $i")
+                    if (connect(app, cfg).isSuccess) {
+                        CoreLog.add("ctl", "auto-reconnect ok")
+                        return@launch
+                    }
+                }
+            } finally {
+                reconnecting = false
+            }
+        }
+    }
     private var baseTx = 0L
 
     /** Anything handled by the sing-box service (directly, or through Xray). */
@@ -70,7 +118,8 @@ object VpnController {
         if (isSingBox(text)) connectSingBox(ctx, text) else VpnManager.connect(text)
 
     suspend fun disconnect(ctx: Context) {
-        if (SingBoxVpnService.state.value != CoreState.IDLE) {
+        userStopped = true
+        run {
             listOf(
                 Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
                 Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
@@ -114,7 +163,10 @@ object VpnController {
                 if (!TProxyService.load()) throw Exception("tun2socks library is not included in this build")
                 val port = XrayRunner.freePort()
                 val sip = ip ?: throw Exception("Could not resolve server address ${host} (DNS blocked?). Check internet or use the server IP.")
-                Triple(XrayConfig.fromLink(text, port, sip), port, null as String?)
+                val ui = UiPrefs(ctx)
+                val tune = XrayConfig.Tune(mux = ui.get("mux"), tfo = ui.get("tfo"), frag = ui.get("frag"))
+                CoreLog.add("ctl", "tuning: mux=${tune.mux} tfo=${tune.tfo} fragment=${tune.frag}")
+                Triple(XrayConfig.fromLink(text, port, sip, tune), port, null as String?)
             } else {
                 Triple(null as String?, 0, SingBoxConfig.fromLink(text, ip))
             }
@@ -142,7 +194,8 @@ object VpnController {
                 SingBoxVpnService.state.first { it != CoreState.CONNECTING }
             }
             if (result != CoreState.CONNECTED) {
-                listOf(
+                // While auto-reconnecting keep the kill-switch tunnel up instead of tearing it down.
+                if (!reconnecting) listOf(
                     Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
                     Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
                 ).forEach { runCatching { ctx.startService(it) } }
