@@ -28,6 +28,8 @@ class XrayVpnService : VpnService() {
         private const val CHANNEL_ID = "vpn"
         private const val NOTIF_ID = 1
         private const val TUN_ADDR = "10.10.14.1"
+        /** Local SOCKS port of the running Xray (0 = not running); used by the in-app connection test. */
+        @Volatile var socksPort = 0
     }
 
     private var pfd: ParcelFileDescriptor? = null
@@ -51,6 +53,7 @@ class XrayVpnService : VpnService() {
         }
         if (running) return START_NOT_STICKY
         running = true
+        socksPort = port
 
         SingBoxVpnService.state.value = CoreState.CONNECTING
         SingBoxVpnService.lastError = null
@@ -138,6 +141,7 @@ class XrayVpnService : VpnService() {
     private fun shutdown() {
         held = false
         everUp = false
+        socksPort = 0
         XrayRunner.onDied = null
         runCatching { TProxyService.stop() }
         runCatching { pfd?.close() }
