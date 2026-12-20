@@ -28,6 +28,7 @@ class XrayVpnService : VpnService() {
         private const val CHANNEL_ID = "vpn"
         private const val NOTIF_ID = 1
         private const val TUN_ADDR = "10.10.14.1"
+        private const val TUN_ADDR6 = "fdfe:dcba:9876::1"
         /** Local SOCKS port of the running Xray (0 = not running); used by the in-app connection test. */
         @Volatile var socksPort = 0
     }
@@ -75,8 +76,14 @@ class XrayVpnService : VpnService() {
                 val b = Builder().setSession("BlackRise").setMtu(mtu)
                 if (Build.VERSION.SDK_INT >= 29) b.setMetered(false)
                 b.addAddress(TUN_ADDR, 30)
+                // IPv6: always route ::/0 into the tunnel so v6 can never leak around it.
+                // Off = tun2socks drops it (apps fall back to IPv4); On = it is forwarded.
+                val v6 = UiPrefs(applicationContext).get("ipv6")
+                b.addAddress(TUN_ADDR6, 126)
+                b.addRoute("::", 0)
                 AppRouting.addRoutes(b, applicationContext)
                 dns.forEach { b.addDnsServer(it) }
+                if (v6) { b.addDnsServer("2606:4700:4700::1111"); b.addDnsServer("2001:4860:4860::8888") }
                 AppRouting.addApps(b, applicationContext)
                 val p = b.establish() ?: throw Exception("VPN permission missing or revoked")
                 val old = pfd
@@ -85,19 +92,20 @@ class XrayVpnService : VpnService() {
 
                 val cfg = File(filesDir, "hev-socks5-tunnel.yaml")
                 cfg.writeText(
-                    """
-                    tunnel:
-                      mtu: $mtu
-                      ipv4: $TUN_ADDR
-                    socks5:
-                      port: $port
-                      address: 127.0.0.1
-                      udp: 'udp'
-                    misc:
-                      tcp-read-write-timeout: 300000
-                      udp-read-write-timeout: 60000
-                      log-level: warn
-                    """.trimIndent()
+                    buildList {
+                        add("tunnel:")
+                        add("  mtu: $mtu")
+                        add("  ipv4: $TUN_ADDR")
+                        if (v6) add("  ipv6: '$TUN_ADDR6'")
+                        add("socks5:")
+                        add("  port: $port")
+                        add("  address: 127.0.0.1")
+                        add("  udp: 'udp'")
+                        add("misc:")
+                        add("  tcp-read-write-timeout: 300000")
+                        add("  udp-read-write-timeout: 60000")
+                        add("  log-level: warn")
+                    }.joinToString("\n") + "\n"
                 )
                 if (!TProxyService.start(cfg.absolutePath, p.fd)) throw Exception("tun2socks failed to start")
 
