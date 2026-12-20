@@ -1,118 +1,219 @@
 package ir.blackrise.client
 
-import org.json.JSONObject
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
+import android.content.Context
+import android.content.Intent
+import android.net.TrafficStats
+import android.os.Process
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * Resolves the proxy server's own hostname BEFORE the tunnel is up.
- *
- * The phone's system/ISP DNS is often poisoned (answers like 10.10.34.x) or returns NXDOMAIN
- * for the server's domain, while v2rayNG-style clients work because they ask a public resolver.
- * So we ask public resolvers directly (DoH by IP, then plain UDP), reject private/bogus answers,
- * and only fall back to the system resolver last.
- */
-object ServerResolver {
-    private const val TAG = "dns"
+/** Picks the right core (sing-box or WireGuard) for a profile and drives it. */
+object VpnController {
+    private var baseRx = 0L
 
-    /**
-     * Order: system resolver (what v2rayNG uses; fine for non-censored server names) -> public DoH
-     * -> public UDP -> last known good answer cached on disk. Every step is logged with its error.
-     */
-    fun resolve(ctx: android.content.Context, host: String): String? {
-        if (host.contains(':') || host.all { it.isDigit() || it == '.' }) return host
-        val cache = java.io.File(ctx.filesDir, "dnscache.json")
-        fun remember(ip: String) = runCatching {
-            val j = if (cache.exists()) JSONObject(cache.readText()) else JSONObject()
-            cache.writeText(j.put(host, ip).toString())
-        }
+    /** True once the user pressed disconnect (or never connected): no auto-reconnect then. */
+    @Volatile var userStopped = true
+    @Volatile var lastConfig: String? = null
+    @Volatile var reconnecting = false
+    private var watching = false
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-        fun trySystem(): String? = runCatching {
-            val all = InetAddress.getAllByName(host).toList()
-            CoreLog.add(TAG, "system answers for $host: ${all.joinToString { it.hostAddress ?: "?" }}")
-            all.filterIsInstance<Inet4Address>().firstOrNull { ok(it) }?.hostAddress
-                ?: all.firstOrNull { !it.isLoopbackAddress && !it.isAnyLocalAddress }?.hostAddress // IPv6-only host
-        }.onFailure { CoreLog.add(TAG, "system resolver failed: ${it.message}") }
-            .getOrNull()?.also { remember(it); CoreLog.add(TAG, "$host -> $it (system)") }
-
-        fun trySecure(): String? {
-            listOf("https://1.1.1.1/dns-query", "https://8.8.8.8/resolve").forEach { base ->
-                doh(base, host)?.let { remember(it); CoreLog.add(TAG, "$host -> $it (DoH $base)"); return it }
+    /** Call once at app start: re-connects when the tunnel drops by itself (if enabled in Settings). */
+    fun watch(ctx: Context) {
+        if (watching) return
+        watching = true
+        val app = ctx.applicationContext
+        ContextCompat.registerReceiver(
+            app,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (UiPrefs(app).get("lock") && SingBoxVpnService.state.value == CoreState.CONNECTED) {
+                        CoreLog.add("ctl", "screen off -> disconnect")
+                        appScope.launch { disconnect(app) }
+                    }
+                }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        appScope.launch {
+            var prev = SingBoxVpnService.state.value
+            SingBoxVpnService.state.collect { s ->
+                if (prev == CoreState.CONNECTED && s == CoreState.IDLE && !userStopped && !reconnecting) {
+                    reconnectLoop(app)
+                }
+                prev = s
             }
-            listOf("1.1.1.1", "8.8.8.8", "9.9.9.9", "223.5.5.5").forEach { s ->
-                udp(s, host)?.let { remember(it); CoreLog.add(TAG, "$host -> $it (UDP $s)"); return it }
-            }
-            return null
         }
-
-        // Settings > Routing > Domain strategy: auto (system first) | secure (DoH/UDP first) | system (only)
-        val mode = UiPrefs(ctx).str("domstrat", "auto")
-        CoreLog.add(TAG, "domain strategy: $mode")
-        val found = when (mode) {
-            "secure" -> trySecure() ?: trySystem()
-            "system" -> trySystem()
-            else -> trySystem() ?: trySecure()
-        }
-        if (found != null) return found
-        val cached = runCatching { JSONObject(cache.readText()).optString(host).ifBlank { null } }.getOrNull()
-        CoreLog.add(TAG, "$host -> ${cached ?: "FAILED"} (${if (cached != null) "cached from an earlier success" else "all resolvers failed"})")
-        return cached
     }
 
-    private fun ok(a: InetAddress) =
-        !(a.isSiteLocalAddress || a.isLoopbackAddress || a.isAnyLocalAddress || a.isLinkLocalAddress ||
-            a.isMulticastAddress || (a.address[0].toInt() and 0xff) == 100 && (a.address[1].toInt() and 0xc0) == 64)
-
-    private fun doh(base: String, host: String): String? = runCatching {
-        val c = URL("$base?name=$host&type=A").openConnection() as HttpsURLConnection
-        c.connectTimeout = 2500; c.readTimeout = 2500
-        c.setRequestProperty("accept", "application/dns-json")
-        val body = c.inputStream.bufferedReader().readText()
-        val arr = JSONObject(body).optJSONArray("Answer") ?: return@runCatching null
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            if (o.optInt("type") == 1) {
-                val a = InetAddress.getByName(o.getString("data"))
-                if (a is Inet4Address && ok(a)) return@runCatching a.hostAddress
-            }
-        }
-        null
-    }.getOrNull()
-
-    private fun udp(server: String, host: String): String? = runCatching {
-        val id = (System.nanoTime() and 0xffff).toInt()
-        val q = java.io.ByteArrayOutputStream().apply {
-            write(byteArrayOf((id shr 8).toByte(), id.toByte(), 1, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-            host.split('.').forEach { write(it.length); write(it.toByteArray()) }
-            write(byteArrayOf(0, 0, 1, 0, 1))
-        }.toByteArray()
-        DatagramSocket().use { s ->
-            s.soTimeout = 1500
-            s.send(DatagramPacket(q, q.size, InetAddress.getByName(server), 53))
-            val buf = ByteArray(1500)
-            val p = DatagramPacket(buf, buf.size)
-            s.receive(p)
-            if (((buf[0].toInt() and 0xff) shl 8 or (buf[1].toInt() and 0xff)) != id) return@runCatching null
-            var i = 12
-            repeat(((buf[4].toInt() and 0xff) shl 8) or (buf[5].toInt() and 0xff)) {
-                while (buf[i].toInt() != 0) i += (buf[i].toInt() and 0xff) + 1
-                i += 5
-            }
-            repeat(((buf[6].toInt() and 0xff) shl 8) or (buf[7].toInt() and 0xff)) {
-                i += if ((buf[i].toInt() and 0xc0) == 0xc0) 2 else { while (buf[i].toInt() != 0) i += (buf[i].toInt() and 0xff) + 1; 1 }
-                val type = ((buf[i].toInt() and 0xff) shl 8) or (buf[i + 1].toInt() and 0xff)
-                val len = ((buf[i + 8].toInt() and 0xff) shl 8) or (buf[i + 9].toInt() and 0xff)
-                if (type == 1 && len == 4) {
-                    val a = InetAddress.getByAddress(buf.copyOfRange(i + 10, i + 14))
-                    if (ok(a)) return@runCatching a.hostAddress
+    private fun reconnectLoop(app: Context) {
+        if (!UiPrefs(app).get("autoreconnect")) return
+        val cfg = lastConfig ?: return
+        reconnecting = true
+        appScope.launch {
+            try {
+                for (i in 1..20) {
+                    delay(minOf(3000L * i, 30000L))
+                    if (userStopped) return@launch
+                    CoreLog.add("ctl", "auto-reconnect attempt $i")
+                    if (connect(app, cfg).isSuccess) {
+                        CoreLog.add("ctl", "auto-reconnect ok")
+                        return@launch
+                    }
                 }
-                i += 10 + len
+            } finally {
+                reconnecting = false
             }
-            null
         }
-    }.getOrNull()
+    }
+    private var baseTx = 0L
+
+    /** Anything handled by the sing-box service (directly, or through Xray). */
+    private fun isSingBox(text: String) = SingBoxConfig.isLink(text) || XrayConfig.isSupported(text)
+
+    fun protocolName(text: String): String =
+        if (!SingBoxConfig.isLink(text) && XrayConfig.isSupported(text)) XrayConfig.protocolOf(text) ?: "Xray"
+        else SingBoxConfig.protocolOf(text)
+
+    fun defaultName(text: String): String =
+        (if (XrayConfig.isSupported(text)) XrayConfig.nameOf(text)
+        else if (isSingBox(text)) SingBoxConfig.nameOf(text) else null) ?: protocolName(text)
+
+    /** null = valid. A link is valid if at least one core can dial it. */
+    fun validate(text: String): String? =
+        if (isSingBox(text)) {
+            val sb = if (SingBoxConfig.isLink(text))
+                runCatching { SingBoxConfig.fromLink(text) }.exceptionOrNull() else Exception("n/a")
+            val xr = if (XrayConfig.isSupported(text))
+                runCatching { XrayConfig.fromLink(text, 1080, null) }.exceptionOrNull() else Exception("n/a")
+            if (sb == null || xr == null) null
+            else (xr.takeIf { XrayConfig.isSupported(text) } ?: sb).let { it.message ?: it.toString() }
+        } else {
+            VpnManager.validate(text)
+        }
+
+    enum class Engine { XRAY, SINGBOX }
+
+    /**
+     * Which engine runs this link, and why. Setting "core": auto | xray | singbox.
+     * Auto = Xray for everything Xray can dial (it supports every transport 3x-ui produces and uses the
+     * lighter tun2socks path); sing-box only for Hysteria2 and raw sing-box JSON.
+     */
+    fun chooseEngine(ctx: Context, text: String): Pair<Engine, String> {
+        val xrayOk = XrayConfig.isSupported(text)
+        val sbOk = SingBoxConfig.isLink(text)
+        val pref = ConfigStore(ctx).core
+        return when {
+            !xrayOk -> Engine.SINGBOX to "only sing-box can dial this protocol"
+            !sbOk -> Engine.XRAY to "only Xray can dial this protocol"
+            pref == "singbox" -> Engine.SINGBOX to "chosen in Settings"
+            pref == "xray" -> Engine.XRAY to "chosen in Settings"
+            else -> {
+                val sbCan = runCatching { SingBoxConfig.fromLink(text) }.isSuccess
+                if (!sbCan) Engine.XRAY to "auto: transport not supported by sing-box (xhttp/kcp/...)"
+                else Engine.XRAY to "auto: lightest path for VLESS/VMess/Trojan"
+            }
+        }
+    }
+
+    fun isUp(): Boolean =
+        VpnManager.isUp() || SingBoxVpnService.state.value == CoreState.CONNECTED
+
+    suspend fun connect(ctx: Context, text: String): Result<Unit> =
+        if (isSingBox(text)) connectSingBox(ctx, text) else VpnManager.connect(text)
+
+    suspend fun disconnect(ctx: Context) {
+        userStopped = true
+        run {
+            listOf(
+                Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
+                Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
+            ).forEach { runCatching { ctx.startService(it) } }
+            withTimeoutOrNull(8_000) {
+                SingBoxVpnService.state.first { it == CoreState.IDLE }
+            }
+        }
+        if (VpnManager.isUp()) VpnManager.disconnect()
+    }
+
+    suspend fun stats(): Pair<Long, Long>? =
+        if (SingBoxVpnService.state.value == CoreState.CONNECTED) {
+            withContext(Dispatchers.IO) {
+                val uid = Process.myUid()
+                val rx = TrafficStats.getUidRxBytes(uid)
+                val tx = TrafficStats.getUidTxBytes(uid)
+                if (rx < 0 || tx < 0) null
+                else Pair((rx - baseRx).coerceAtLeast(0), (tx - baseTx).coerceAtLeast(0))
+            }
+        } else {
+            VpnManager.stats()
+        }
+
+    private suspend fun connectSingBox(ctx: Context, text: String): Result<Unit> = runCatching {
+        CoreLog.init(ctx)
+        val (engine, why) = chooseEngine(ctx, text)
+        CoreLog.add("ctl", "engine=$engine ($why)")
+
+        // Heavy / blocking prep off the main thread (DNS lookup must happen BEFORE the VPN is up).
+        val prep = withContext(Dispatchers.IO) {
+            val host = if (XrayConfig.isSupported(text)) runCatching { XrayConfig.hostOf(text) }.getOrNull()
+            else SingBoxConfig.hostOfLink(text)
+            val ip = host?.let { ServerResolver.resolve(ctx, it) }
+            if (ip != null && XrayConfig.isSupported(text)) {
+                val port = XrayConfig.portOf(text)
+                CoreLog.add("test", "server $ip:$port direct TCP: " + ConnTest.tcp(ip, port))
+            }
+            if (engine == Engine.XRAY) {
+                if (!XrayRunner.isAvailable(ctx)) throw Exception("Xray core is not included in this build")
+                if (!TProxyService.load()) throw Exception("tun2socks library is not included in this build")
+                val port = XrayRunner.freePort()
+                val sip = ip ?: throw Exception("Could not resolve server address ${host} (DNS blocked?). Check internet or use the server IP.")
+                val ui = UiPrefs(ctx)
+                val tune = XrayConfig.Tune(mux = ui.get("mux"), tfo = ui.get("tfo"), frag = ui.get("frag"), fakedns = ui.get("fakedns"))
+                CoreLog.add("ctl", "tuning: mux=${tune.mux} tfo=${tune.tfo} fragment=${tune.frag} fakedns=${tune.fakedns}")
+                Triple(XrayConfig.fromLink(text, port, sip, tune), port, null as String?)
+            } else {
+                Triple(null as String?, 0, SingBoxConfig.fromLink(text, ip))
+            }
+        }
+        val (xrayJson, xrayPort, sbCfg) = prep
+
+        withContext(Dispatchers.Main) {
+            val uid = Process.myUid()
+            baseRx = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0)
+            baseTx = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0)
+
+            SingBoxVpnService.lastError = null
+            SingBoxVpnService.state.value = CoreState.CONNECTING
+            val intent = if (engine == Engine.XRAY) {
+                Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_START)
+                    .putExtra(XrayVpnService.EXTRA_XRAY_JSON, xrayJson)
+                    .putExtra(XrayVpnService.EXTRA_XRAY_PORT, xrayPort)
+            } else {
+                Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_START)
+                    .putExtra(SingBoxVpnService.EXTRA_CONFIG, sbCfg)
+            }
+            ContextCompat.startForegroundService(ctx, intent)
+
+            val result = withTimeoutOrNull(30_000) {
+                SingBoxVpnService.state.first { it != CoreState.CONNECTING }
+            }
+            if (result != CoreState.CONNECTED) {
+                // While auto-reconnecting keep the kill-switch tunnel up instead of tearing it down.
+                if (!reconnecting) listOf(
+                    Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
+                    Intent(ctx, XrayVpnService::class.java).setAction(XrayVpnService.ACTION_STOP)
+                ).forEach { runCatching { ctx.startService(it) } }
+                throw Exception(SingBoxVpnService.lastError ?: "connection timed out")
+            }
+        }
+    }
 }
