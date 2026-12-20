@@ -136,6 +136,11 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var autoHours by remember { mutableStateOf(store.autoHours) }
     var showSubs by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
+    var domStrat by remember { mutableStateOf(ui.str("domstrat", "auto")) }
+    var pingMs by remember { mutableStateOf(ui.str("pingms", "3000")) }
+    var totRx by remember { mutableStateOf(ui.str("totRx", "0").toLongOrNull() ?: 0L) }
+    var totTx by remember { mutableStateOf(ui.str("totTx", "0").toLongOrNull() ?: 0L) }
+    var memText by remember { mutableStateOf("") }
     var testResult by remember { mutableStateOf<String?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     var dnsId by remember { mutableStateOf(ui.str("dns", "cloudflare")) }
@@ -353,8 +358,21 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 delay(1000)
             }
         } else if (status == Status.IDLE) {
+            if (!(flags["clearstats"] ?: false) && (rx > 0 || tx > 0)) {
+                totRx += rx; totTx += tx
+                ui.setStr("totRx", totRx.toString()); ui.setStr("totTx", totTx.toString())
+            }
             rx = 0; tx = 0
         }
+    }
+
+    LaunchedEffect(flags["mem"]) {
+        if (flags["mem"] == true) {
+            while (true) {
+                memText = withContext(Dispatchers.IO) { MemInfo.read(context) }
+                delay(2000)
+            }
+        } else memText = ""
     }
 
     LaunchedEffect(status) {
@@ -401,7 +419,9 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                         0 -> HomeTab(
                             status = status,
                             profile = profiles.getOrNull(selected),
-                            rx = rx, tx = tx, seconds = seconds, error = error,
+                            rx = if (flags["clearstats"] == true) rx else rx + totRx,
+                            tx = if (flags["clearstats"] == true) tx else tx + totTx,
+                            seconds = seconds, error = error, memText = memText,
                             t = ::t,
                             onToggle = ::onToggle,
                             onPickServer = { tab = 1 },
@@ -448,6 +468,23 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                                 toast("Applies on next connect")
                             },
                             onBackup = { showBackup = true },
+                            domStratName = when (domStrat) { "secure" -> "Secure DNS first"; "system" -> "System only"; else -> "Auto" },
+                            onDomStrat = {
+                                domStrat = when (domStrat) { "auto" -> "secure"; "secure" -> "system"; else -> "auto" }
+                                ui.setStr("domstrat", domStrat)
+                            },
+                            pingMs = pingMs,
+                            onPingMs = {
+                                pingMs = when (pingMs) { "1500" -> "3000"; "3000" -> "5000"; else -> "1500" }
+                                ui.setStr("pingms", pingMs)
+                            },
+                            onRate = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=${context.packageName}"))
+                                    )
+                                }.onFailure { toast("Not on the store yet") }
+                            },
                             onTest = {
                                 testResult = "Testing…"
                                 scope.launch { testResult = withContext(Dispatchers.IO) { ConnTest.report() } }
@@ -700,6 +737,7 @@ private fun HomeTab(
     tx: Long,
     seconds: Long,
     error: String?,
+    memText: String,
     t: (String) -> String,
     onToggle: () -> Unit,
     onPickServer: () -> Unit,
@@ -742,6 +780,10 @@ private fun HomeTab(
         )
         Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(20.dp), contentAlignment = Alignment.Center) {
             if (status == Status.CONNECTED) Txt(formatDuration(seconds), p.sub, 13f, tnum = true)
+        }
+
+        if (memText.isNotEmpty()) {
+            Txt(memText, p.sub, 11f, align = TextAlign.Center, tnum = true, modifier = Modifier.fillMaxWidth().padding(top = 2.dp))
         }
 
         if (error != null) {
@@ -1017,6 +1059,11 @@ private fun SettingsTab(
     onDns: () -> Unit,
     onMtu: () -> Unit,
     onBackup: () -> Unit,
+    domStratName: String,
+    onDomStrat: () -> Unit,
+    pingMs: String,
+    onPingMs: () -> Unit,
+    onRate: () -> Unit,
     onTest: () -> Unit,
     onAbout: () -> Unit,
     subCount: Int,
@@ -1100,11 +1147,11 @@ private fun SettingsTab(
 
         Group(
             "ROUTING & DNS", listOf(
-                vl(blue, Icons24.route, "Domain strategy", "How domains are resolved before routing", "IP on demand"),
+                SRow(blue, Icons24.route, "Domain strategy", "How the server domain is resolved: Auto, Secure DNS first, System only", value = domStratName, action = onDomStrat),
                 SRow(blue, Icons24.dns, "DNS servers", "Tap to switch · Block ads forces AdGuard", value = dnsName, action = onDns),
-                tg(purple, Icons24.dns, "Fake DNS", "Speeds up routing decisions, may break some apps", "fakedns"),
+                tg(purple, Icons24.dns, "Fake DNS", "Experimental · Xray answers DNS with fake IPs, may break some apps", "fakedns"),
                 tg(p.ok, Icons24.shield, "Block ads & trackers", "Filter ads and trackers via AdGuard DNS", "blockads"),
-                tg(blue, Icons24.route, "Enable IPv6", "Off avoids IPv6 leaking outside the tunnel", "ipv6")
+                tg(blue, Icons24.route, "Enable IPv6", "Off blocks IPv6 inside the tunnel so it can never leak (Xray core)", "ipv6")
             )
         )
 
@@ -1154,7 +1201,7 @@ private fun SettingsTab(
                     value = subCount.toString(), action = onSubs),
                 SRow(p.ok, Icons24.refresh, "Auto-update", "How often subscriptions refresh (on app start)",
                     value = if (autoHours == 0) "Off" else "${autoHours}h", action = onAutoHours),
-                vl(p.ok, Icons24.gauge, "Ping settings", "Method, test URL and timeout", "TCP · 3000ms")
+                SRow(p.ok, Icons24.gauge, "Ping settings", "TCP connect test · tap to change the timeout", value = "TCP · ${pingMs}ms", action = onPingMs)
             )
         )
 
@@ -1162,7 +1209,7 @@ private fun SettingsTab(
             "SECURITY & PRIVACY", listOf(
                 SRow(red, Icons24.eye, "Connection leak test", "Compare your real IP with the tunnel IP and measure real delay", value = "Run test", action = onTest),
                 tg(blue, Icons24.finger, "Lock app", "Require fingerprint or PIN to open BlackRise", "biometric"),
-                tg(p.sub, Icons24.cpu, "Clear stats on disconnect", "Reset the data counters every time you disconnect", "clearstats"),
+                tg(p.sub, Icons24.cpu, "Clear stats on disconnect", "Off keeps adding up your total data across sessions", "clearstats"),
                 tg(p.sub, Icons24.term, "Crash & diagnostic reports", "Keep a local report after an unexpected crash", "crashrep")
             )
         )
@@ -1171,7 +1218,7 @@ private fun SettingsTab(
             "APPLICATION", listOf(
                 SRow(p.accent, Icons24.info, "About", "Version, licences and Xray / sing-box cores", value = "BlackRise", action = onAbout),
                 SRow(p.accent2, Icons24.cloud, "Backup & restore", "Export or import your servers and settings", value = "", action = onBackup),
-                vl(amber, Icons24.info, "Rate app", null, "")
+                SRow(amber, Icons24.info, "Rate app", null, value = "", action = onRate)
             )
         )
 
