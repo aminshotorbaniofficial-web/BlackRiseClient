@@ -1,0 +1,25 @@
+# Baseline profile (hand-written): tells Android which classes/methods to pre-compile at install,
+# so the app starts and scrolls fast without waiting for JIT warm-up.
+# Rule format: [flags]L<class>;-><method>  (H = hot, S = startup, P = post-startup)
+
+# App code (UI, state, controllers)
+HSPLir/blackrise/client/**;->**(**)**
+Lir/blackrise/client/**;
+
+# Compose: runtime, UI, layout, drawing, animation, text, Material 3
+HSPLandroidx/compose/runtime/**;->**(**)**
+Landroidx/compose/runtime/**;
+HSPLandroidx/compose/ui/**;->**(**)**
+Landroidx/compose/ui/**;
+HSPLandroidx/compose/foundation/**;->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/animation/**;->**(**)**
+Landroidx/compose/animation/**;
+HSPLandroidx/compose/material3/**;->**(**)**
+Landroidx/compose/material3/**;
+
+# Activity / lifecycle glue
+HSPLandroidx/activity/**;->**(**)**
+Landroidx/activity/**;
+HSPLandroidx/lifecycle/**;->**(**)**
+Landroidx/lifecycle/**;
