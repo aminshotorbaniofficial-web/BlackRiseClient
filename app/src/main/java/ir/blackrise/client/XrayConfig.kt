@@ -43,7 +43,7 @@ object XrayConfig {
 
     /** Throws IllegalArgumentException with a readable message on bad input. */
     /** Optional tuning from Settings > Core tuning. */
-    class Tune(val mux: Boolean = false, val tfo: Boolean = false, val frag: Boolean = false)
+    class Tune(val mux: Boolean = false, val tfo: Boolean = false, val frag: Boolean = false, val fakedns: Boolean = false)
 
     fun fromLink(raw: String, socksPort: Int, addressOverride: String?, tune: Tune = Tune()): String {
         val l = parse(raw)
@@ -121,6 +121,23 @@ object XrayConfig {
                 )
             )
             .put("outbounds", outs)
+        if (tune.fakedns) {
+            // Experimental: Xray answers DNS itself with fake IPs and maps them back to domains.
+            outs.put(JSONObject().put("tag", "dns-out").put("protocol", "dns"))
+            root.put("dns", JSONObject().put("servers", JSONArray().put("fakedns").put("1.1.1.1")).put("queryStrategy", "UseIPv4"))
+            root.put("fakedns", JSONArray().put(JSONObject().put("ipPool", "198.18.0.0/15").put("poolSize", 65535)))
+            root.getJSONArray("inbounds").getJSONObject(0).put(
+                "sniffing", JSONObject().put("enabled", true)
+                    .put("destOverride", JSONArray().put("http").put("tls").put("fakedns"))
+            )
+            root.put(
+                "routing", JSONObject().put("domainStrategy", "AsIs").put(
+                    "rules", JSONArray().put(
+                        JSONObject().put("type", "field").put("network", "udp").put("port", "53").put("outboundTag", "dns-out")
+                    )
+                )
+            )
+        }
         return root.toString()
     }
 
