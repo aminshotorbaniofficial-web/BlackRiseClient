@@ -177,8 +177,8 @@ object VpnController {
                 val port = XrayRunner.freePort()
                 val sip = ip ?: throw Exception("Could not resolve server address ${host} (DNS blocked?). Check internet or use the server IP.")
                 val ui = UiPrefs(ctx)
-                val tune = XrayConfig.Tune(mux = ui.get("mux"), tfo = ui.get("tfo"), frag = ui.get("frag"))
-                CoreLog.add("ctl", "tuning: mux=${tune.mux} tfo=${tune.tfo} fragment=${tune.frag}")
+                val tune = XrayConfig.Tune(mux = ui.get("mux"), tfo = ui.get("tfo"), frag = ui.get("frag"), fakedns = ui.get("fakedns"))
+                CoreLog.add("ctl", "tuning: mux=${tune.mux} tfo=${tune.tfo} fragment=${tune.frag} fakedns=${tune.fakedns}")
                 Triple(XrayConfig.fromLink(text, port, sip, tune), port, null as String?)
             } else {
                 Triple(null as String?, 0, SingBoxConfig.fromLink(text, ip))
