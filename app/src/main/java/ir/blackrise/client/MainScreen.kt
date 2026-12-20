@@ -136,6 +136,8 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var autoHours by remember { mutableStateOf(store.autoHours) }
     var showSubs by remember { mutableStateOf(false) }
     var showBackup by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var showAbout by remember { mutableStateOf(false) }
     var dnsId by remember { mutableStateOf(ui.str("dns", "cloudflare")) }
     var mtu by remember { mutableStateOf(ui.str("mtu", "1500")) }
     var toastText by remember { mutableStateOf("") }
@@ -446,6 +448,11 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                                 toast("Applies on next connect")
                             },
                             onBackup = { showBackup = true },
+                            onTest = {
+                                testResult = "Testing…"
+                                scope.launch { testResult = withContext(Dispatchers.IO) { ConnTest.report() } }
+                            },
+                            onAbout = { showAbout = true },
                             subCount = subs.size,
                             autoHours = autoHours,
                             onSubs = { showSubs = true },
@@ -524,6 +531,37 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 }
             },
             onDismiss = { showSubs = false }
+        )
+    }
+
+    testResult?.let { res ->
+        val p2 = LocalPalette.current
+        AlertDialog(
+            onDismissRequest = { testResult = null },
+            containerColor = p2.panel,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("Connection test", color = p2.text, fontWeight = FontWeight.Bold) },
+            text = { Text(res, color = p2.sub, fontSize = 13.sp) },
+            confirmButton = { TextButton(onClick = { testResult = null }) { Text("Close", color = p2.accent) } }
+        )
+    }
+
+    if (showAbout) {
+        val p2 = LocalPalette.current
+        val ver = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0" }
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            containerColor = p2.panel,
+            shape = RoundedCornerShape(24.dp),
+            title = { Text("BlackRise $ver", color = p2.text, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Cores: Xray-core v26.11.9 (VLESS / VMess / Trojan), sing-box 1.10.2 (Hysteria2), WireGuard.\n" +
+                        "Tunnel: hev-socks5-tunnel (tun2socks).\n\nOpen-source components keep their own licences.",
+                    color = p2.sub, fontSize = 13.sp
+                )
+            },
+            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Close", color = p2.accent) } }
         )
     }
 
@@ -979,6 +1017,8 @@ private fun SettingsTab(
     onDns: () -> Unit,
     onMtu: () -> Unit,
     onBackup: () -> Unit,
+    onTest: () -> Unit,
+    onAbout: () -> Unit,
     subCount: Int,
     autoHours: Int,
     onSubs: () -> Unit,
@@ -1120,7 +1160,7 @@ private fun SettingsTab(
 
         Group(
             "SECURITY & PRIVACY", listOf(
-                vl(red, Icons24.eye, "Connection leak test", "Check for DNS and IP leaks outside the tunnel", "Run test"),
+                SRow(red, Icons24.eye, "Connection leak test", "Compare your real IP with the tunnel IP and measure real delay", value = "Run test", action = onTest),
                 tg(blue, Icons24.finger, "Lock app", "Require fingerprint or PIN to open BlackRise", "biometric"),
                 tg(p.sub, Icons24.cpu, "Clear stats on disconnect", "Reset the data counters every time you disconnect", "clearstats"),
                 tg(p.sub, Icons24.term, "Crash & diagnostic reports", "Keep a local report after an unexpected crash", "crashrep")
@@ -1129,7 +1169,7 @@ private fun SettingsTab(
 
         Group(
             "APPLICATION", listOf(
-                vl(p.accent, Icons24.info, "About", "Version, licences and Xray / sing-box cores", "BlackRise"),
+                SRow(p.accent, Icons24.info, "About", "Version, licences and Xray / sing-box cores", value = "BlackRise", action = onAbout),
                 SRow(p.accent2, Icons24.cloud, "Backup & restore", "Export or import your servers and settings", value = "", action = onBackup),
                 vl(amber, Icons24.info, "Rate app", null, "")
             )
