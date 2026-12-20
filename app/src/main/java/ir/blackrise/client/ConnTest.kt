@@ -47,6 +47,34 @@ object ConnTest {
         }.getOrElse { "FAILED (${it.message})" }
     }
 
+    private fun fetchIp(proxyPort: Int?): String {
+        val url = URL("https://api.ipify.org")
+        val c = (if (proxyPort == null) url.openConnection()
+        else url.openConnection(
+            java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort))
+        )) as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000
+        return c.inputStream.bufferedReader().use { it.readText() }.trim()
+    }
+
+    /** User-facing connection test (Xray core): real IP vs tunnel IP + real delay through the tunnel. */
+    fun report(): String {
+        val port = XrayVpnService.socksPort
+        if (port == 0) return "Connect with the Xray core first.\n(Auto picks Xray for VLESS / VMess / Trojan.)"
+        val real = runCatching { fetchIp(null) }.getOrElse { "unavailable (${it.message})" }
+        val t0 = System.currentTimeMillis()
+        val tun = runCatching { fetchIp(port) }
+        val ms = System.currentTimeMillis() - t0
+        val delay = viaSocks(port)
+        val tunIp = tun.getOrElse { return "Tunnel test failed: ${it.message}\nThe server is not passing traffic." }
+        val verdict = when {
+            real.startsWith("unavailable") -> "Could not read your real IP, compare manually."
+            tunIp == real -> "Same IP as your real connection - traffic is NOT going through the server."
+            else -> "No IP leak: websites see the server's IP, not yours."
+        }
+        return "Your real IP: $real\nTunnel IP: $tunIp ($ms ms)\nReal delay: $delay\n\n$verdict"
+    }
+
     private fun java.io.InputStream.readNBytesCompat(b: ByteArray) {
         var n = 0
         while (n < b.size) { val r = read(b, n, b.size - n); if (r < 0) throw java.io.IOException("closed"); n += r }
