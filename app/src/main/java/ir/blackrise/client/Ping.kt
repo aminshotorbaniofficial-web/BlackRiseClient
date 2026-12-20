@@ -21,7 +21,8 @@ object Ping {
         val port = XrayConfig.portOf(text)
         val ip = ServerResolver.resolve(ctx, host) ?: return@runCatching null
         val t0 = SystemClock.elapsedRealtime()
-        Socket().use { it.connect(InetSocketAddress(ip, port), 3000) }
+        val to = UiPrefs(ctx).str("pingms", "3000").toIntOrNull() ?: 3000
+        Socket().use { it.connect(InetSocketAddress(ip, port), to) }
         (SystemClock.elapsedRealtime() - t0).toInt().coerceAtLeast(1)
     }.getOrNull()
 
@@ -48,7 +49,7 @@ object Ping {
         val scid = ByteArray(8).also { rnd.nextBytes(it) }
         System.arraycopy(scid, 0, pkt, 15, 8)
         java.net.DatagramSocket().use { sock ->
-            sock.soTimeout = 3000
+            sock.soTimeout = UiPrefs(ctx).str("pingms", "3000").toIntOrNull() ?: 3000
             val addr = InetSocketAddress(ip, port)
             sock.connect(addr)
             val t0 = SystemClock.elapsedRealtime()
