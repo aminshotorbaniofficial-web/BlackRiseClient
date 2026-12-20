@@ -30,6 +30,19 @@ object VpnController {
         if (watching) return
         watching = true
         val app = ctx.applicationContext
+        ContextCompat.registerReceiver(
+            app,
+            object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (UiPrefs(app).get("lock") && SingBoxVpnService.state.value == CoreState.CONNECTED) {
+                        CoreLog.add("ctl", "screen off -> disconnect")
+                        appScope.launch { disconnect(app) }
+                    }
+                }
+            },
+            android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         appScope.launch {
             var prev = SingBoxVpnService.state.value
             SingBoxVpnService.state.collect { s ->
