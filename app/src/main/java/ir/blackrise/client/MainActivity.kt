@@ -3,7 +3,11 @@ package ir.blackrise.client
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.app.KeyguardManager
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.rememberScrollState
@@ -22,8 +26,44 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 
 class MainActivity : ComponentActivity() {
+    private var locked by mutableStateOf(false)
+    private var unlockShown = false
+    private var stoppedAt = 0L
+
+    private val unlock = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        unlockShown = false
+        if (it.resultCode == RESULT_OK) locked = false else finish()
+    }
+
+    private fun lockWanted(): Boolean =
+        UiPrefs(this).get("biometric") && getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+
+    private fun askUnlock() {
+        if (unlockShown) return
+        @Suppress("DEPRECATION")
+        val i = getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent("BlackRise", null)
+        if (i == null) { locked = false; return }
+        unlockShown = true
+        unlock.launch(i)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (locked) askUnlock()
+        else if (stoppedAt > 0 && System.currentTimeMillis() - stoppedAt > 30_000 && lockWanted()) {
+            locked = true
+            askUnlock()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!unlockShown) stoppedAt = System.currentTimeMillis()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        locked = lockWanted()
         CrashLogger.install(this)
         VpnManager.init(this)
         val report = CrashLogger.consume(this)
@@ -31,7 +71,11 @@ class MainActivity : ComponentActivity() {
             val store = remember { ConfigStore(this@MainActivity) }
             var themeIdx by remember { mutableStateOf(store.theme.coerceIn(0, Palettes.size - 1)) }
             BlackRiseTheme(Palettes[themeIdx]) {
-                MainScreen(themeIdx) { themeIdx = it; store.theme = it }
+                if (locked) {
+                    androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize().background(LocalPalette.current.bg)
+                    )
+                } else MainScreen(themeIdx) { themeIdx = it; store.theme = it }
                 if (report != null) ReportDialog(report)
             }
         }
