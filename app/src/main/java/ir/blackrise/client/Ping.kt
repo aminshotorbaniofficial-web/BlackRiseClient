@@ -65,7 +65,7 @@ class UiPrefs(ctx: Context) {
     private val p = ctx.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
     companion object {
         val DEFAULTS = mapOf(
-            "autoboot" to false, "autoreconnect" to true, "lock" to true, "lan" to true,
+            "autoboot" to false, "autoreconnect" to true, "lock" to false, "lan" to true,
             "killswitch" to true, "fakedns" to false, "blockads" to false, "ipv6" to false,
             "mux" to true, "tfo" to false, "frag" to false, "biometric" to false,
             "clearstats" to false, "crashrep" to true, "mem" to false
