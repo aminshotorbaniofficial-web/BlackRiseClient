@@ -62,6 +62,16 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     @Volatile
     private var excludeSelf = false
 
+    // The TUN fd stays owned by us (not detached) so we can really close it on disconnect;
+    // otherwise the system keeps showing "VPN connected" after the core stopped.
+    @Volatile
+    private var tunPfd: android.os.ParcelFileDescriptor? = null
+
+    private fun closeTun() {
+        runCatching { tunPfd?.close() }
+        tunPfd = null
+    }
+
     // ---------------------------------------------------------------- lifecycle
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -111,6 +121,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     private fun shutdown() {
         runCatching { box?.close() }
         box = null
+        closeTun()
         stopMonitor()
         state.value = CoreState.IDLE
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
@@ -125,6 +136,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
     override fun onDestroy() {
         runCatching { box?.close() }
         box = null
+        closeTun()
         stopMonitor()
         state.value = CoreState.IDLE
         super.onDestroy()
@@ -233,7 +245,9 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
 
         val pfd = b.establish()
             ?: throw Exception("android: VPN not prepared or has been revoked")
-        return pfd.detachFd()
+        closeTun()
+        tunPfd = pfd
+        return pfd.fd
     }
 
     override fun writeLog(message: String) {
