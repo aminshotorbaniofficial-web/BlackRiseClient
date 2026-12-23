@@ -50,22 +50,42 @@ object VpnController {
                     reconnectLoop(app)
                 }
                 prev = s
+                runCatching { ConnectWidget.refresh(app) }
             }
         }
     }
 
+    /** Servers to try, starting with [first] and then the rest of the list in order. */
+    private fun rotation(app: Context, first: String): List<String> {
+        val all = ConfigStore(app).load().map { it.config }.distinct()
+        val i = all.indexOf(first)
+        return if (i < 0) listOf(first) + all else all.drop(i) + all.take(i)
+    }
+
     private fun reconnectLoop(app: Context) {
-        if (!UiPrefs(app).get("autoreconnect")) return
-        val cfg = lastConfig ?: return
+        val ui = UiPrefs(app)
+        if (!ui.get("autoreconnect")) return
+        val first = lastConfig ?: return
+        val ring = rotation(app, first)
+        val failover = ui.get("failover") && ring.size > 1
         reconnecting = true
         appScope.launch {
             try {
                 for (i in 1..20) {
                     delay(minOf(3000L * i, 30000L))
                     if (userStopped) return@launch
+                    // Each server gets 2 tries, then we move on to the next one (if failover is on).
+                    val cfg = if (failover) ring[((i - 1) / 2) % ring.size] else first
+                    if (cfg != first && cfg != lastConfig) CoreLog.add("ctl", "failover -> next server")
                     CoreLog.add("ctl", "auto-reconnect attempt $i")
                     if (connect(app, cfg).isSuccess) {
                         CoreLog.add("ctl", "auto-reconnect ok")
+                        if (cfg != first) {
+                            lastConfig = cfg
+                            val store = ConfigStore(app)
+                            val idx = store.load().indexOfFirst { it.config == cfg }
+                            if (idx >= 0) store.selected = idx
+                        }
                         return@launch
                     }
                 }
