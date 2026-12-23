@@ -153,7 +153,7 @@ object SingBoxConfig {
         val cfg = JSONObject(
             """
             {
-              "log": { "level": "info", "timestamp": true },
+              "log": { "level": "warn", "timestamp": true },
               "dns": {
                 "servers": [
                   { "tag": "remote", "address": "https://1.1.1.1/dns-query", "detour": "proxy" },
