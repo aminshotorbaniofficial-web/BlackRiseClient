@@ -1138,6 +1138,7 @@ private fun SettingsTab(
             "CONNECTION", listOf(
                 tg(p.ok, Icons24.house, "Auto-connect on boot", "Start the tunnel when the phone turns on", "autoboot"),
                 tg(p.ok, Icons24.refresh, "Auto-reconnect", "Reconnect automatically after a network change", "autoreconnect"),
+                tg(p.accent2, Icons24.route, "Auto server failover", "If a server stays down, switch to the next one in your list", "failover"),
                 tg(p.accent2, Icons24.moon, "Disconnect on lock", "Disconnect when the screen locks", "lock"),
                 tg(p.ok, Icons24.house, "Bypass local network", "Keep LAN devices reachable while connected", "lan"),
                 tg(blue, Icons24.shield, "Kill switch", "Block all traffic if the tunnel drops", "killswitch"),
