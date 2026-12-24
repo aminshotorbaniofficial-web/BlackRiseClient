@@ -592,11 +592,14 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             shape = RoundedCornerShape(24.dp),
             title = { Text("BlackRise $ver", color = p2.text, fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "Cores: Xray-core v26.11.9 (VLESS / VMess / Trojan), sing-box 1.10.2 (Hysteria2), WireGuard.\n" +
-                        "Tunnel: hev-socks5-tunnel (tun2socks).\n\nOpen-source components keep their own licences.",
-                    color = p2.sub, fontSize = 13.sp
-                )
+                androidx.compose.foundation.layout.Column {
+                    Text(
+                        "Cores: Xray-core v26.11.9 (VLESS / VMess / Trojan), sing-box 1.10.2 (Hysteria2), WireGuard.\n" +
+                            "Tunnel: hev-socks5-tunnel (tun2socks).\n\nOpen-source components keep their own licences.",
+                        color = p2.sub, fontSize = 13.sp
+                    )
+                    MadeWithLove(p2, store.language == "FA")
+                }
             },
             confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Close", color = p2.accent) } }
         )
