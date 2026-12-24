@@ -182,21 +182,7 @@ class XrayVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= 26) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "VPN", NotificationManager.IMPORTANCE_LOW))
         }
-        val pi = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("BlackRise")
-            .setContentText("VPN active (Xray)")
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .addAction(
-                0, "Disconnect",
-                PendingIntent.getService(
-                    this, 1, Intent(this, XrayVpnService::class.java).setAction(ACTION_STOP),
-                    PendingIntent.FLAG_IMMUTABLE
-                )
-            )
-            .build()
+        val n = VpnNotif.build(this, VpnNotif.Mode.CONNECTED)
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(NOTIF_ID, n)
