@@ -22,6 +22,8 @@ object VpnController {
     @Volatile var userStopped = true
     @Volatile var lastConfig: String? = null
     @Volatile var reconnecting = false
+    @Volatile var paused = false
+    private var speedJob: kotlinx.coroutines.Job? = null
     private var watching = false
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -51,6 +53,8 @@ object VpnController {
                 }
                 prev = s
                 runCatching { ConnectWidget.refresh(app) }
+                speedJob?.cancel()
+                if (s == CoreState.CONNECTED) speedJob = appScope.launch { speedLoop(app) }
             }
         }
     }
@@ -60,6 +64,48 @@ object VpnController {
         val all = ConfigStore(app).load().map { it.config }.distinct()
         val i = all.indexOf(first)
         return if (i < 0) listOf(first) + all else all.drop(i) + all.take(i)
+    }
+
+    /** Updates the notification with live speed every 2 s (only while the screen is on). */
+    private suspend fun speedLoop(app: Context) {
+        val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        var last = stats()
+        var t = android.os.SystemClock.elapsedRealtime()
+        while (SingBoxVpnService.state.value == CoreState.CONNECTED) {
+            delay(2000)
+            if (!pm.isInteractive) continue
+            val cur = stats() ?: continue
+            val now = android.os.SystemClock.elapsedRealtime()
+            val l = last
+            val dt = (now - t).coerceAtLeast(1) / 1000.0
+            if (l != null && SingBoxVpnService.state.value == CoreState.CONNECTED) {
+                VpnNotif.update(
+                    app,
+                    ((cur.first - l.first).coerceAtLeast(0) / dt).toLong(),
+                    ((cur.second - l.second).coerceAtLeast(0) / dt).toLong()
+                )
+            }
+            last = cur; t = now
+        }
+    }
+
+    /** Disconnects but keeps a "Paused" notification so one tap resumes the same server. */
+    suspend fun pause(ctx: Context) {
+        if (lastConfig == null) return
+        disconnect(ctx)
+        paused = true
+        VpnNotif.showPaused(ctx)
+    }
+
+    /** Returns false if the UI is needed (VPN permission missing). */
+    suspend fun resume(ctx: Context): Boolean {
+        val cfg = lastConfig ?: return false
+        if (android.net.VpnService.prepare(ctx) != null) return false
+        VpnNotif.clearPaused(ctx)
+        paused = false
+        userStopped = false
+        if (connect(ctx, cfg).isFailure) { paused = true; VpnNotif.showPaused(ctx) }
+        return true
     }
 
     private fun reconnectLoop(app: Context) {
@@ -152,6 +198,8 @@ object VpnController {
 
     suspend fun disconnect(ctx: Context) {
         userStopped = true
+        paused = false
+        VpnNotif.clearPaused(ctx)
         run {
             listOf(
                 Intent(ctx, SingBoxVpnService::class.java).setAction(SingBoxVpnService.ACTION_STOP),
