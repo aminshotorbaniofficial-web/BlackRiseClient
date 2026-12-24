@@ -169,16 +169,7 @@ class SingBoxVpnService : VpnService(), PlatformInterface {
                 NotificationChannel(CHANNEL_ID, "VPN", NotificationManager.IMPORTANCE_LOW)
             )
         }
-        val pi = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val n = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("BlackRise")
-            .setContentText("VPN active")
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .build()
+        val n = VpnNotif.build(this, VpnNotif.Mode.CONNECTED)
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
