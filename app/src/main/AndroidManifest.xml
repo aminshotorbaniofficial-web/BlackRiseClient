@@ -82,6 +82,10 @@
         </receiver>
 
         <receiver
+            android:name=".NotifActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:enabled="true"
             android:exported="true">
