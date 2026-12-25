@@ -84,6 +84,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -209,12 +211,13 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     }
 
     suspend fun refreshSub(sub: Sub, quiet: Boolean = false) {
-        val r = withContext(Dispatchers.IO) { runCatching { SubFetcher.fetch(sub.url) } }
-        r.onSuccess { links ->
+        val r = withContext(Dispatchers.IO) { runCatching { SubFetcher.fetchFull(sub.url) } }
+        r.onSuccess { res ->
+            val links = res.links
             if (links.isEmpty()) { if (!quiet) toast("No valid servers in subscription"); return }
             applyLinks(sub, links)
             val i = subs.indexOfFirst { it.url == sub.url }
-            if (i >= 0) subs[i] = sub.copy(updated = System.currentTimeMillis(), count = links.size)
+            if (i >= 0) subs[i] = sub.copy(updated = System.currentTimeMillis(), count = links.size, used = res.used, total = res.total, expire = res.expire)
             store.saveSubs(subs)
             if (!quiet) toast("${sub.name}: ${links.size} servers")
         }.onFailure { if (!quiet) toast("Update failed: ${it.message ?: it}") }
@@ -276,6 +279,22 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 val ms = withContext(Dispatchers.IO) { Ping.ms(context, pf.config) }
                 pings[pf.config] = ms ?: -2
             }
+        }
+    }
+
+    fun pickBest() {
+        val list = profiles.toList()
+        if (list.isEmpty()) { toast(t("nosrv")); return }
+        toast("Finding the fastest server…")
+        list.forEach { pings[it.config] = -1 }
+        scope.launch {
+            val res = list.map { pf -> async(Dispatchers.IO) { pf to Ping.ms(context, pf.config) } }.awaitAll()
+            res.forEach { (pf, ms) -> pings[pf.config] = ms ?: -2 }
+            val best = res.filter { it.second != null }.minByOrNull { it.second ?: Int.MAX_VALUE }
+            if (best == null) { toast("No server responded"); return@launch }
+            val idx = profiles.indexOfFirst { it.config == best.first.config }
+            if (idx >= 0) { selected = idx; store.selected = idx }
+            toast("${best.first.name} · ${best.second} ms")
         }
     }
 
@@ -441,6 +460,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             onSelect = { selected = it; store.selected = it },
                             onLongPress = { if (status == Status.IDLE) deleteIdx = it },
                             onRefresh = { runPing() },
+                            onBest = ::pickBest,
                             onAdd = { showAdd = true },
                             onPaste = ::pasteFromClipboard,
                             onQr = ::scanQr
@@ -487,7 +507,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             },
                             onTest = {
                                 testResult = "Testing…"
-                                scope.launch { testResult = withContext(Dispatchers.IO) { ConnTest.report() } }
+                                scope.launch { testResult = withContext(Dispatchers.IO) { ConnTest.report(context) } }
                             },
                             onAbout = { showAbout = true },
                             subCount = subs.size,
@@ -581,6 +601,15 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             text = { Text(res, color = p2.sub, fontSize = 13.sp) },
             confirmButton = { TextButton(onClick = { testResult = null }) { Text("Close", color = p2.accent) } }
         )
+    }
+
+    var showWelcome by remember { mutableStateOf(UiPrefs(context).str("welcomed", "0") != "1" && profiles.isEmpty()) }
+    if (showWelcome) {
+        WelcomeDialog(LocalPalette.current, store.language == "FA") { addNow ->
+            UiPrefs(context).setStr("welcomed", "1")
+            showWelcome = false
+            if (addNow) showAdd = true
+        }
     }
 
     if (showAbout) {
@@ -868,6 +897,7 @@ private fun ServersTab(
     onSelect: (Int) -> Unit,
     onLongPress: (Int) -> Unit,
     onRefresh: () -> Unit,
+    onBest: () -> Unit,
     onAdd: () -> Unit,
     onPaste: () -> Unit,
     onQr: () -> Unit
@@ -880,6 +910,7 @@ private fun ServersTab(
                 Txt("${profiles.size} · $providers provider" + if (providers == 1) "" else "s", p.sub, 12f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconBtn(Icons24.bolt, false, onBest)
                 IconBtn(Icons24.refresh, false, onRefresh)
                 IconBtn(Icons24.add, true, onAdd)
             }
@@ -1213,6 +1244,7 @@ private fun SettingsTab(
             "SECURITY & PRIVACY", listOf(
                 SRow(red, Icons24.eye, "Connection leak test", "Compare your real IP with the tunnel IP and measure real delay", value = "Run test", action = onTest),
                 tg(blue, Icons24.finger, "Lock app", "Require fingerprint or PIN to open BlackRise", "biometric"),
+                tg(blue, Icons24.eye, "Hide from screenshots", "Block screenshots and hide the app preview in Recents", "secure"),
                 tg(p.sub, Icons24.cpu, "Clear stats on disconnect", "Off keeps adding up your total data across sessions", "clearstats"),
                 tg(p.sub, Icons24.term, "Crash & diagnostic reports", "Keep a local report after an unexpected crash", "crashrep")
             )
@@ -1556,6 +1588,15 @@ private fun SubsDialog(
                                 if (m < 60) "${m}m ago" else if (m < 1440) "${m / 60}h ago" else "${m / 1440}d ago"
                             }
                             Txt("${sub.count} servers · $age", p.sub, 11f)
+                            if (sub.total > 0 || sub.expire > 0) {
+                                fun gb(b: Long) = String.format("%.1f GB", b / 1073741824.0)
+                                val left = if (sub.expire > 0) {
+                                    val d = (sub.expire - System.currentTimeMillis()) / 86_400_000L
+                                    if (d < 0) " · expired" else " · ${d}d left"
+                                } else ""
+                                val traffic = if (sub.total > 0) "${gb(sub.used)} / ${gb(sub.total)}" else gb(sub.used)
+                                Txt(traffic + left, p.accent, 11f, FontWeight.Medium)
+                            }
                         }
                         IconBtn(Icons24.refresh, false) { if (!busy) onRefresh(sub) }
                         IconBtn(Icons24.close, false) { onDelete(sub) }
