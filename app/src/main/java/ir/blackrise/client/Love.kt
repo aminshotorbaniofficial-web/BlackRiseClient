@@ -25,7 +25,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Quiet signature line for the About dialog: "Made with M ♥" with a slow heartbeat.
- * Tap the heart 5 times for a small hidden note.
+ * Tap the heart to toggle a small hidden note.
  */
 @Composable
 fun MadeWithLove(p: Palette, fa: Boolean) {
@@ -46,31 +46,34 @@ fun MadeWithLove(p: Palette, fa: Boolean) {
         ),
         label = "beat"
     )
-    Crossfade(targetState = taps >= 5, label = "love") { secret ->
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!secret) {
-                Txt("Made with ", p.sub.a(0.7f), 12f)
-                Txt("M", p.accent, 12f, FontWeight.Bold)
-                Txt(" ", p.sub, 12f)
-                Txt(
-                    "♥", p.accent, 15f, FontWeight.Bold,
-                    modifier = Modifier
-                        .graphicsLayer { scaleX = beat; scaleY = beat }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { taps++ }
-                )
+    val secret = taps % 2 == 1
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Crossfade(targetState = secret, label = "love", modifier = Modifier.weight(1f, fill = false)) { sec ->
+            if (!sec) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Txt("Made with ", p.sub.a(0.7f), 12f)
+                    Txt("M", p.accent, 12f, FontWeight.Bold)
+                }
             } else {
                 Txt(
-                    if (fa) "برای M، که بهم انگیزه داد ♥" else "For M, who gave me the drive ♥",
+                    if (fa) "برای M، که بهم انگیزه داد" else "For M, who gave me the drive",
                     p.accent, 12f, FontWeight.Medium
                 )
             }
         }
+        Txt(
+            "♥", p.accent, 15f, FontWeight.Bold,
+            modifier = Modifier
+                .padding(start = 6.dp)
+                .graphicsLayer { scaleX = beat; scaleY = beat }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { taps++ }
+        )
     }
 }
