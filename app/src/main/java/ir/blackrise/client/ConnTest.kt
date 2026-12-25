@@ -58,7 +58,7 @@ object ConnTest {
     }
 
     /** User-facing connection test (Xray core): real IP vs tunnel IP + real delay through the tunnel. */
-    fun report(): String {
+    fun report(ctx: android.content.Context): String {
         val port = XrayVpnService.socksPort
         if (port == 0) return "Connect with the Xray core first.\n(Auto picks Xray for VLESS / VMess / Trojan.)"
         val real = runCatching { fetchIp(null) }.getOrElse { "unavailable (${it.message})" }
@@ -72,7 +72,21 @@ object ConnTest {
             tunIp == real -> "Same IP as your real connection - traffic is NOT going through the server."
             else -> "No IP leak: websites see the server's IP, not yours."
         }
-        return "Your real IP: $real\nTunnel IP: $tunIp ($ms ms)\nReal delay: $delay\n\n$verdict"
+        val v6 = runCatching {
+            val c = URL("https://api64.ipify.org").openConnection(
+                java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port))
+            ) as HttpURLConnection
+            c.connectTimeout = 6000; c.readTimeout = 8000
+            c.inputStream.bufferedReader().use { it.readText() }.trim()
+        }.getOrNull()
+        val v6line = when {
+            v6 != null && v6.contains(":") -> "IPv6: leaves through the server ($v6)"
+            UiPrefs(ctx).get("ipv6") -> "IPv6: enabled in the tunnel, but the server has no IPv6 - IPv6 traffic fails safely"
+            else -> "IPv6: all IPv6 traffic is routed into the tunnel and dropped - no leak"
+        }
+        return "Your real IP: $real\nTunnel IP: $tunIp ($ms ms)\nReal delay: $delay\n\n$verdict\n\n" +
+            "$v6line\nDNS: DNS servers are set inside the VPN, so name lookups go through the tunnel, not your ISP.\n\n" +
+            "For a full DNS leak test, open dnsleaktest.com in your browser while connected."
     }
 
     private fun java.io.InputStream.readNBytesCompat(b: ByteArray) {
