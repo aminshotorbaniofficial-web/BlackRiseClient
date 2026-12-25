@@ -27,6 +27,7 @@ object QuickConnect {
             }
             else -> {}
         }
+        if (UiPrefs(app).get("biometric")) return false // app lock on: connect only from inside the app
         val prof = selectedProfile(app) ?: return false
         if (VpnService.prepare(app) != null) return false
         scope.launch {
