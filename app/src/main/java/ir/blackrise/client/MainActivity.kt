@@ -61,8 +61,19 @@ class MainActivity : ComponentActivity() {
         if (!unlockShown) stoppedAt = System.currentTimeMillis()
     }
 
+    private fun applySecure() {
+        if (UiPrefs(this).get("secure")) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private val secureListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "secure") runOnUiThread { applySecure() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        applySecure()
+        getSharedPreferences("ui_prefs", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(secureListener)
         locked = lockWanted()
         CrashLogger.install(this)
         VpnManager.init(this)
