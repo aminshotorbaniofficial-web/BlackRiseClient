@@ -100,6 +100,7 @@ object VpnController {
     /** Returns false if the UI is needed (VPN permission missing). */
     suspend fun resume(ctx: Context): Boolean {
         val cfg = lastConfig ?: return false
+        if (UiPrefs(ctx).get("biometric")) return false
         if (android.net.VpnService.prepare(ctx) != null) return false
         VpnNotif.clearPaused(ctx)
         paused = false
