@@ -132,6 +132,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
     var core by remember { mutableStateOf(store.core) }
     var showLogs by remember { mutableStateOf(false) }
     var deleteIdx by remember { mutableStateOf<Int?>(null) }
+    var editIdx by remember { mutableStateOf<Int?>(null) }
     var query by remember { mutableStateOf("") }
     val routing = remember { AppRouting(context) }
     val subs = remember { mutableStateListOf<Sub>().also { it.addAll(store.loadSubs()) } }
@@ -455,6 +456,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                             connected = status != Status.IDLE,
                             pings = pings,
                             providers = subs.size,
+                            subs = subs.toList(),
                             query = query,
                             onQuery = { query = it },
                             t = ::t,
@@ -671,17 +673,38 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             title = { AText(t("del_title"), color = p.text, fontWeight = FontWeight.Bold) },
             text = { AText(profiles.getOrNull(idx)?.name ?: "", color = p.sub) },
             confirmButton = {
-                TextButton(onClick = {
-                    if (idx in profiles.indices && status == Status.IDLE) {
-                        profiles.removeAt(idx)
-                        store.save(profiles)
-                        selected = selected.coerceIn(0, maxOf(0, profiles.size - 1))
-                        store.selected = selected
+                Row {
+                    TextButton(onClick = { editIdx = idx; deleteIdx = null }) {
+                        AText("Edit", color = p.accent, fontWeight = FontWeight.Bold)
                     }
-                    deleteIdx = null
-                }) { AText(t("delete"), color = p.bad, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = {
+                        if (idx in profiles.indices && status == Status.IDLE) {
+                            profiles.removeAt(idx)
+                            store.save(profiles)
+                            selected = selected.coerceIn(0, maxOf(0, profiles.size - 1))
+                            store.selected = selected
+                        }
+                        deleteIdx = null
+                    }) { AText(t("delete"), color = p.bad, fontWeight = FontWeight.Bold) }
+                }
             },
             dismissButton = { TextButton(onClick = { deleteIdx = null }) { AText(t("cancel"), color = p.sub) } }
+        )
+    }
+
+    editIdx?.let { idx ->
+        val cur = profiles.getOrNull(idx)
+        if (cur == null) editIdx = null else EditServerDialog(
+            initial = cur,
+            onDismiss = { editIdx = null },
+            onSave = { np ->
+                if (status == Status.IDLE && idx in profiles.indices) {
+                    profiles[idx] = np
+                    store.save(profiles)
+                    if (idx == selected) VpnController.lastConfig = np.config
+                }
+                editIdx = null
+            }
         )
     }
 
@@ -892,6 +915,7 @@ private fun ServersTab(
     connected: Boolean,
     pings: Map<String, Int>,
     providers: Int,
+    subs: List<Sub>,
     query: String,
     onQuery: (String) -> Unit,
     t: (String) -> String,
@@ -960,22 +984,33 @@ private fun ServersTab(
                 Txt(t("nosrvsub"), p.sub, 12f, align = TextAlign.Center, maxLines = 2)
             }
         } else {
-            shown.forEachIndexed { j, (i, pf) ->
-                val d = j * 60
-                AnimatedVisibility(
-                    visibleState = remember(pf.config) { MutableTransitionState(false).apply { targetState = true } },
-                    enter = fadeIn(tween(350, delayMillis = d)) +
-                        slideInVertically(tween(350, delayMillis = d)) { 12 }
-                ) {
-                    ServerCard(
-                        profile = pf,
-                        index = i,
-                        selected = i == selected,
-                        enabled = !connected,
-                        ping = pings[pf.config],
-                        onClick = { onSelect(i) },
-                        onLongPress = { onLongPress(i) }
+            val groups = shown.groupBy { it.second.sub }
+            var j = 0
+            groups.forEach { (subUrl, items) ->
+                if (groups.size > 1 || subUrl != "") {
+                    val sub = subs.firstOrNull { it.url == subUrl }
+                    SubHeader(
+                        title = if (subUrl == "") "Manual" else (sub?.name ?: SubFetcher.nameOf(subUrl)),
+                        count = items.size, sub = sub
                     )
+                }
+                items.forEach { (i, pf) ->
+                    val d = (j++) * 60
+                    AnimatedVisibility(
+                        visibleState = remember(pf.config) { MutableTransitionState(false).apply { targetState = true } },
+                        enter = fadeIn(tween(350, delayMillis = d)) +
+                            slideInVertically(tween(350, delayMillis = d)) { 12 }
+                    ) {
+                        ServerCard(
+                            profile = pf,
+                            index = i,
+                            selected = i == selected,
+                            enabled = !connected,
+                            ping = pings[pf.config],
+                            onClick = { onSelect(i) },
+                            onLongPress = { onLongPress(i) }
+                        )
+                    }
                 }
             }
             Txt(t("del_hint"), p.sub, 11f, modifier = Modifier.padding(top = 2.dp, bottom = 2.dp))
@@ -1051,7 +1086,7 @@ private fun ServerCard(
                 contentAlignment = Alignment.Center
             ) { Txt(proto.take(1).uppercase(), c, 14f, FontWeight.ExtraBold) }
             Column(Modifier.weight(1f)) {
-                Txt(profile.name, p.text, 14f, FontWeight.Bold)
+                Txt(profile.name, p.text, 13.5f, FontWeight.Bold, maxLines = 2)
                 Box(Modifier.padding(top = 4.dp)) { ProtocolBadge(proto) }
             }
             Txt(msText, k, 11.5f, FontWeight.Bold, align = TextAlign.Right, tnum = true, modifier = Modifier.widthIn(min = 50.dp))
