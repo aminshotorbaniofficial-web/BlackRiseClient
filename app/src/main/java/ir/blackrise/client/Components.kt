@@ -29,6 +29,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -81,6 +85,36 @@ val InterFamily = FontFamily(
 )
 val VazirFamily = FontFamily(Font(R.font.vazirmatn, FontWeight.Normal))
 val LocalAppFont = compositionLocalOf<FontFamily> { InterFamily }
+val LocalLang = compositionLocalOf { "EN" }
+
+/** Translates an English UI text when the app language is Persian (exact match, otherwise unchanged). */
+@Composable
+fun ui(s: String): String = if (LocalLang.current == "FA") FA_UI[s] ?: s else s
+
+/** Material Text that follows the app font and language (use inside dialogs and buttons). */
+@Composable
+fun AText(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    fontSize: TextUnit = TextUnit.Unspecified,
+    fontWeight: FontWeight? = null,
+    fontStyle: FontStyle? = null,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    overflow: TextOverflow = TextOverflow.Clip,
+    softWrap: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    style: TextStyle = LocalTextStyle.current
+) {
+    Text(
+        text = ui(text), modifier = modifier, color = color, fontSize = fontSize, fontWeight = fontWeight,
+        fontStyle = fontStyle, letterSpacing = letterSpacing, textAlign = textAlign, lineHeight = lineHeight,
+        overflow = overflow, softWrap = softWrap, maxLines = maxLines,
+        style = style.copy(fontFamily = LocalAppFont.current)
+    )
+}
 
 @Composable
 fun Txt(
@@ -95,7 +129,7 @@ fun Txt(
     modifier: Modifier = Modifier
 ) {
     Text(
-        text = text,
+        text = ui(text),
         modifier = modifier,
         color = color,
         maxLines = maxLines,
