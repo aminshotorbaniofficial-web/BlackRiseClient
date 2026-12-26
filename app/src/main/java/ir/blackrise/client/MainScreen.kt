@@ -176,7 +176,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 val txt = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                 Backup.import(context, txt)
             }
-            if (r.isSuccess) (context as? Activity)?.recreate() else toast("Restore failed: ${r.exceptionOrNull()?.message}")
+            if (r.isSuccess) (context as? Activity)?.recreate() else toast((if (lang == "FA") "بازیابی ناموفق: " else "Restore failed: ") + r.exceptionOrNull()?.message)
         }
     }
     var subBusy by remember { mutableStateOf(false) }
@@ -219,8 +219,8 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             val i = subs.indexOfFirst { it.url == sub.url }
             if (i >= 0) subs[i] = sub.copy(updated = System.currentTimeMillis(), count = links.size, used = res.used, total = res.total, expire = res.expire)
             store.saveSubs(subs)
-            if (!quiet) toast("${sub.name}: ${links.size} servers")
-        }.onFailure { if (!quiet) toast("Update failed: ${it.message ?: it}") }
+            if (!quiet) toast("${sub.name}: ${links.size} ${if (lang == "FA") "سرور" else "servers"}")
+        }.onFailure { if (!quiet) toast((if (lang == "FA") "به‌روزرسانی ناموفق: " else "Update failed: ") + (it.message ?: it.toString())) }
     }
 
     fun addSubscription(url: String) {
@@ -408,7 +408,8 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (lang == "FA") LayoutDirection.Rtl else LayoutDirection.Ltr,
-        LocalAppFont provides if (lang == "FA") VazirFamily else InterFamily
+        LocalAppFont provides if (lang == "FA") VazirFamily else InterFamily,
+        LocalLang provides lang
     ) {
         Box(Modifier.fillMaxSize().background(p.bg)) {
             AnimatedBackdrop(status)
@@ -567,7 +568,6 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 }
             }
         }
-    }
 
     if (showLogs) LogDialog(onClose = { showLogs = false })
 
@@ -597,9 +597,9 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             onDismissRequest = { testResult = null },
             containerColor = p2.panel,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Connection test", color = p2.text, fontWeight = FontWeight.Bold) },
-            text = { Text(res, color = p2.sub, fontSize = 13.sp) },
-            confirmButton = { TextButton(onClick = { testResult = null }) { Text("Close", color = p2.accent) } }
+            title = { AText("Connection test", color = p2.text, fontWeight = FontWeight.Bold) },
+            text = { AText(res, color = p2.sub, fontSize = 13.sp) },
+            confirmButton = { TextButton(onClick = { testResult = null }) { AText("Close", color = p2.accent) } }
         )
     }
 
@@ -619,10 +619,10 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             onDismissRequest = { showAbout = false },
             containerColor = p2.panel,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("BlackRise $ver", color = p2.text, fontWeight = FontWeight.Bold) },
+            title = { AText("BlackRise $ver", color = p2.text, fontWeight = FontWeight.Bold) },
             text = {
                 androidx.compose.foundation.layout.Column {
-                    Text(
+                    AText(
                         "Cores: Xray-core v26.11.9 (VLESS / VMess / Trojan), sing-box 1.10.2 (Hysteria2), WireGuard.\n" +
                             "Tunnel: hev-socks5-tunnel (tun2socks).\n\nOpen-source components keep their own licences.",
                         color = p2.sub, fontSize = 13.sp
@@ -630,7 +630,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                     MadeWithLove(p2, store.language == "FA")
                 }
             },
-            confirmButton = { TextButton(onClick = { showAbout = false }) { Text("Close", color = p2.accent) } }
+            confirmButton = { TextButton(onClick = { showAbout = false }) { AText("Close", color = p2.accent) } }
         )
     }
 
@@ -640,16 +640,16 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             onDismissRequest = { showBackup = false },
             containerColor = p2.panel,
             shape = RoundedCornerShape(24.dp),
-            title = { Text("Backup & restore", color = p2.text, fontWeight = FontWeight.Bold) },
-            text = { Text("Servers, subscriptions and settings in one JSON file. Keep it private: it contains your server credentials.", color = p2.sub, fontSize = 13.sp) },
+            title = { AText("Backup & restore", color = p2.text, fontWeight = FontWeight.Bold) },
+            text = { AText("Servers, subscriptions and settings in one JSON file. Keep it private: it contains your server credentials.", color = p2.sub, fontSize = 13.sp) },
             confirmButton = {
                 TextButton(onClick = { showBackup = false; exportLauncher.launch("blackrise-backup.json") }) {
-                    Text("Export", color = p2.accent, fontWeight = FontWeight.Bold)
+                    AText("Export", color = p2.accent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBackup = false; importLauncher.launch(arrayOf("*/*")) }) {
-                    Text("Restore", color = p2.sub)
+                    AText("Restore", color = p2.sub)
                 }
             }
         )
@@ -668,8 +668,8 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
             onDismissRequest = { deleteIdx = null },
             containerColor = p.panel,
             shape = RoundedCornerShape(24.dp),
-            title = { Text(t("del_title"), color = p.text, fontWeight = FontWeight.Bold) },
-            text = { Text(profiles.getOrNull(idx)?.name ?: "", color = p.sub) },
+            title = { AText(t("del_title"), color = p.text, fontWeight = FontWeight.Bold) },
+            text = { AText(profiles.getOrNull(idx)?.name ?: "", color = p.sub) },
             confirmButton = {
                 TextButton(onClick = {
                     if (idx in profiles.indices && status == Status.IDLE) {
@@ -679,9 +679,9 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                         store.selected = selected
                     }
                     deleteIdx = null
-                }) { Text(t("delete"), color = p.bad, fontWeight = FontWeight.Bold) }
+                }) { AText(t("delete"), color = p.bad, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { deleteIdx = null }) { Text(t("cancel"), color = p.sub) } }
+            dismissButton = { TextButton(onClick = { deleteIdx = null }) { AText(t("cancel"), color = p.sub) } }
         )
     }
 
@@ -700,6 +700,7 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                 error = null
             }
         )
+    }
     }
 }
 
@@ -907,7 +908,7 @@ private fun ServersTab(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
             Column {
                 Txt(t("servers"), p.text, 21f, FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
-                Txt("${profiles.size} · $providers provider" + if (providers == 1) "" else "s", p.sub, 12f)
+                Txt(if (LocalLang.current == "FA") "${profiles.size} · $providers ارائه‌دهنده" else "${profiles.size} · $providers provider" + if (providers == 1) "" else "s", p.sub, 12f)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 IconBtn(Icons24.bolt, false, onBest)
@@ -1225,7 +1226,7 @@ private fun SettingsTab(
                         onRouteMode(when (routeMode) { "all" -> "include"; "include" -> "exclude"; else -> "all" })
                     }),
                 SRow(p.accent2, Icons24.apps, "Manage apps", "Choose which apps use the tunnel · applies on next connect",
-                    value = if (routeCount == 0) "None" else if (routeMode == "exclude") "$routeCount excluded" else "$routeCount selected",
+                    value = if (routeCount == 0) "None" else if (routeMode == "exclude") "$routeCount ${if (LocalLang.current == "FA") "مستثنا" else "excluded"}" else "$routeCount ${if (LocalLang.current == "FA") "انتخاب‌شده" else "selected"}",
                     action = onManageApps)
             )
         )
@@ -1235,7 +1236,7 @@ private fun SettingsTab(
                 SRow(p.ok, Icons24.link, "Subscriptions", "Add and refresh provider links",
                     value = subCount.toString(), action = onSubs),
                 SRow(p.ok, Icons24.refresh, "Auto-update", "How often subscriptions refresh (on app start)",
-                    value = if (autoHours == 0) "Off" else "${autoHours}h", action = onAutoHours),
+                    value = if (autoHours == 0) "Off" else if (LocalLang.current == "FA") "${autoHours} ساعت" else "${autoHours}h", action = onAutoHours),
                 SRow(p.ok, Icons24.gauge, "Ping settings", "TCP connect test · tap to change the timeout", value = "TCP · ${pingMs}ms", action = onPingMs)
             )
         )
@@ -1349,10 +1350,10 @@ private fun LogDialog(onClose: () -> Unit) {
         onDismissRequest = onClose,
         containerColor = p.panel,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Core logs", color = p.text, fontWeight = FontWeight.Bold) },
+        title = { AText("Core logs", color = p.text, fontWeight = FontWeight.Bold) },
         text = {
             androidx.compose.foundation.text.selection.SelectionContainer {
-                Text(
+                AText(
                     text.takeLast(12_000),
                     color = p.sub,
                     fontSize = 9.sp,
@@ -1364,13 +1365,13 @@ private fun LogDialog(onClose: () -> Unit) {
             TextButton(onClick = {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(android.content.ClipData.newPlainText("logs", CoreLog.dump()))
-            }) { Text("Copy all", color = p.accent) }
+            }) { AText("Copy all", color = p.accent) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { CoreLog.clear(); text = CoreLog.dump() }) { Text("Clear", color = p.sub) }
-                TextButton(onClick = { text = CoreLog.dump() }) { Text("Refresh", color = p.sub) }
-                TextButton(onClick = onClose) { Text("Close", color = p.sub) }
+                TextButton(onClick = { CoreLog.clear(); text = CoreLog.dump() }) { AText("Clear", color = p.sub) }
+                TextButton(onClick = { text = CoreLog.dump() }) { AText("Refresh", color = p.sub) }
+                TextButton(onClick = onClose) { AText("Close", color = p.sub) }
             }
         }
     )
@@ -1404,19 +1405,19 @@ private fun AddDialog(
         onDismissRequest = onDismiss,
         containerColor = p.panel,
         shape = RoundedCornerShape(24.dp),
-        title = { Text(t("add_server"), color = p.text, fontWeight = FontWeight.Bold) },
+        title = { AText(t("add_server"), color = p.text, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },
-                    label = { Text(t("name")) }, singleLine = true,
+                    label = { AText(t("name")) }, singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = cfg, onValueChange = { cfg = it },
-                    label = { Text(t("link_label")) },
+                    label = { AText(t("link_label")) },
                     minLines = 5, maxLines = 10,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1426,11 +1427,11 @@ private fun AddDialog(
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     val txt = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                     if (!txt.isNullOrBlank()) cfg = txt.trim()
-                }) { Text(t("paste_clip"), color = p.accent) }
+                }) { AText(t("paste_clip"), color = p.accent) }
                 TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                    Text(t("import_file"), color = p.accent)
+                    AText(t("import_file"), color = p.accent)
                 }
-                if (err != null) Text(err!!, color = p.bad, fontSize = 12.sp)
+                if (err != null) AText(err!!, color = p.bad, fontSize = 12.sp)
             }
         },
         confirmButton = {
@@ -1446,10 +1447,10 @@ private fun AddDialog(
                 },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentText)
-            ) { Text(t("save")) }
+            ) { AText(t("save")) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(t("cancel"), color = p.sub) }
+            TextButton(onClick = onDismiss) { AText(t("cancel"), color = p.sub) }
         }
     )
 }
@@ -1488,7 +1489,7 @@ private fun AppPickerDialog(initial: Set<String>, onDismiss: () -> Unit, onSave:
         onDismissRequest = onDismiss,
         containerColor = p.panel,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Manage apps", color = p.text, fontWeight = FontWeight.Bold) },
+        title = { AText("Manage apps", color = p.text, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.height(420.dp)) {
                 val sShape = RoundedCornerShape(14.dp)
@@ -1538,9 +1539,9 @@ private fun AppPickerDialog(initial: Set<String>, onDismiss: () -> Unit, onSave:
                 onClick = { onSave(picked.toSet()) },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentText)
-            ) { Text("Save (${picked.size})") }
+            ) { AText(if (LocalLang.current == "FA") "ذخیره (${picked.size})" else "Save (${picked.size})") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = p.sub) } }
+        dismissButton = { TextButton(onClick = onDismiss) { AText("Cancel", color = p.sub) } }
     )
 }
 
@@ -1559,12 +1560,12 @@ private fun SubsDialog(
         onDismissRequest = onDismiss,
         containerColor = p.panel,
         shape = RoundedCornerShape(24.dp),
-        title = { Text("Subscriptions", color = p.text, fontWeight = FontWeight.Bold) },
+        title = { AText("Subscriptions", color = p.text, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = url, onValueChange = { url = it },
-                    label = { Text("https://…") }, singleLine = true,
+                    label = { AText("https://…") }, singleLine = true,
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
@@ -1573,7 +1574,7 @@ private fun SubsDialog(
                     enabled = !busy,
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = p.accent, contentColor = p.accentText)
-                ) { Text(if (busy) "…" else "Add subscription") }
+                ) { AText(if (busy) "…" else "Add subscription") }
                 Spacer(Modifier.height(12.dp))
                 subs.forEach { sub ->
                     Row(
@@ -1583,18 +1584,18 @@ private fun SubsDialog(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Txt(sub.name, p.text, 13.5f, FontWeight.Bold)
-                            val age = if (sub.updated == 0L) "never updated" else {
+                            val age = if (sub.updated == 0L) if (LocalLang.current == "FA") "هرگز به‌روز نشده" else "never updated" else {
                                 val m = (System.currentTimeMillis() - sub.updated) / 60000
-                                if (m < 60) "${m}m ago" else if (m < 1440) "${m / 60}h ago" else "${m / 1440}d ago"
+                                if (m < 60) if (LocalLang.current == "FA") "${m} دقیقه پیش" else "${m}m ago" else if (m < 1440) if (LocalLang.current == "FA") "${m / 60} ساعت پیش" else "${m / 60}h ago" else if (LocalLang.current == "FA") "${m / 1440} روز پیش" else "${m / 1440}d ago"
                             }
-                            Txt("${sub.count} servers · $age", p.sub, 11f)
-                            if (sub.total > 0 || sub.expire > 0) {
+                            Txt("${sub.count} ${if (LocalLang.current == "FA") "سرور" else "servers"} · $age", p.sub, 11f)
+                            if (sub.used > 0 || sub.total > 0 || sub.expire > 0) {
                                 fun gb(b: Long) = String.format("%.1f GB", b / 1073741824.0)
                                 val left = if (sub.expire > 0) {
                                     val d = (sub.expire - System.currentTimeMillis()) / 86_400_000L
-                                    if (d < 0) " · expired" else " · ${d}d left"
+                                    if (d < 0) if (LocalLang.current == "FA") " · منقضی" else " · expired" else if (LocalLang.current == "FA") " · ${d} روز مانده" else " · ${d}d left"
                                 } else ""
-                                val traffic = if (sub.total > 0) "${gb(sub.used)} / ${gb(sub.total)}" else gb(sub.used)
+                                val traffic = if (sub.total > 0) "${gb(sub.used)} / ${gb(sub.total)}" else "${gb(sub.used)} / ∞"
                                 Txt(traffic + left, p.accent, 11f, FontWeight.Medium)
                             }
                         }
@@ -1604,6 +1605,6 @@ private fun SubsDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close", color = p.accent) } }
+        confirmButton = { TextButton(onClick = onDismiss) { AText("Close", color = p.accent) } }
     )
 }
