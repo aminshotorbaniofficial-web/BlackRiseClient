@@ -24,6 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 
 /** First-run guide: 3 short steps. onDone(true) = user wants to add a server right now. */
 @Composable
@@ -41,14 +44,15 @@ fun WelcomeDialog(p: Palette, fa: Boolean, onDone: (addNow: Boolean) -> Unit) {
         "Tap the big button on Home. Android asks for VPN permission the first time. You can also connect from the Quick Settings tile and the widget."
     )
     val last = step == 2
+    CompositionLocalProvider(LocalLayoutDirection provides (if (fa) LayoutDirection.Rtl else LayoutDirection.Ltr)) {
     AlertDialog(
         onDismissRequest = { onDone(false) },
         containerColor = p.panel,
         shape = RoundedCornerShape(24.dp),
-        title = { Text(titles[step], color = p.text, fontWeight = FontWeight.Bold) },
+        title = { Txt(titles[step], p.text, 18f, FontWeight.Bold, maxLines = 2) },
         text = {
             Column {
-                Text(bodies[step], color = p.sub)
+                Txt(bodies[step], p.sub, 14f, maxLines = 8)
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     repeat(3) {
@@ -62,11 +66,12 @@ fun WelcomeDialog(p: Palette, fa: Boolean, onDone: (addNow: Boolean) -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = { if (last) onDone(true) else step++ }) {
-                Text(if (last) (if (fa) "افزودن سرور" else "Add a server") else (if (fa) "بعدی" else "Next"), color = p.accent)
+                Txt(if (last) (if (fa) "افزودن سرور" else "Add a server") else (if (fa) "بعدی" else "Next"), p.accent, 14f, FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = { onDone(false) }) { Text(if (fa) "رد کردن" else "Skip", color = p.sub) }
+            TextButton(onClick = { onDone(false) }) { Txt(if (fa) "رد کردن" else "Skip", p.sub, 14f) }
         }
     )
+    }
 }
