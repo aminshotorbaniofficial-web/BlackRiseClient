@@ -513,6 +513,19 @@ fun MainScreen(themeIndex: Int, onTheme: (Int) -> Unit) {
                                 scope.launch { testResult = withContext(Dispatchers.IO) { ConnTest.report(context) } }
                             },
                             onAbout = { showAbout = true },
+                            onUpdate = {
+                                toast("Checking for updates…")
+                                scope.launch {
+                                    val r = withContext(Dispatchers.IO) { runCatching { UpdateCheck.latest() } }
+                                    val cur = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0"
+                                    r.onSuccess {
+                                        if (UpdateCheck.isNewer(it.version, cur)) {
+                                            toast((if (lang == "FA") "نسخهٔ جدید: " else "New version: ") + it.version)
+                                            runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(it.url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                        } else toast("You are up to date")
+                                    }.onFailure { toast("Update check failed") }
+                                }
+                            },
                             subCount = subs.size,
                             autoHours = autoHours,
                             onSubs = { showSubs = true },
@@ -1136,6 +1149,7 @@ private fun SettingsTab(
     onRate: () -> Unit,
     onTest: () -> Unit,
     onAbout: () -> Unit,
+    onUpdate: () -> Unit,
     subCount: Int,
     autoHours: Int,
     onSubs: () -> Unit,
@@ -1290,6 +1304,7 @@ private fun SettingsTab(
             "APPLICATION", listOf(
                 SRow(p.accent, Icons24.info, "About", "Version, licences and Xray / sing-box cores", value = "BlackRise", action = onAbout),
                 SRow(p.accent2, Icons24.cloud, "Backup & restore", "Export or import your servers and settings", value = "", action = onBackup),
+                SRow(blue, Icons24.refresh, "Check for updates", "Look for a newer release on GitHub", value = "", action = onUpdate),
                 SRow(amber, Icons24.info, "Rate app", null, value = "", action = onRate)
             )
         )
