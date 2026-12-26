@@ -116,5 +116,11 @@ val FA_UI: Map<String, String> = mapOf(
     "Show live RAM usage on the home screen" to "مصرف زندهٔ رم در صفحهٔ اصلی نمایش داده شود",
     "Tunnel logs" to "لاگ تونل",
     "Core logs · view, copy, clear" to "لاگ هسته · مشاهده، کپی، پاک کردن",
-    "Backup & restore " to "پشتیبان‌گیری و بازیابی"
+    "Manual" to "دستی",
+    "Edit" to "ویرایش",
+    "Edit server" to "ویرایش سرور",
+    "Name" to "نام",
+    "Config link" to "لینک کانفیگ",
+    "Save" to "ذخیره",
+    "Edited servers become manual: a subscription refresh will add the original again." to "سرور ویرایش‌شده دستی می‌شود؛ با تازه‌سازی اشتراک، نسخهٔ اصلی دوباره اضافه می‌شود."
 )
