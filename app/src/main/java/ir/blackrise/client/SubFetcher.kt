@@ -28,6 +28,7 @@ object SubFetcher {
         val code = c.responseCode
         if (code !in 200..299) throw Exception("HTTP $code")
         val info = c.getHeaderField("subscription-userinfo")
+        runCatching { CoreLog.add("sub", "userinfo header = ${info ?: "(none)"}") }
         val body = c.inputStream.use { it.readBytes() }
         if (body.size > 4_000_000) throw Exception("response too large")
         var text = String(body, Charsets.UTF_8).trim()
